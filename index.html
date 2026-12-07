@@ -893,12 +893,23 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       }).join('') : empty('Nothing here yet. your AI adds these as Internships items with a status like "applied", "interview", "offer" or "rejected".');
     };
     var upcoming = s.deadlines.map(function (x) { return { title: x.title.replace(/^internships?\s*[—–-]\s*/i, ''), sub: x.sub, right: x.right }; });
+    // cold emails you sent: replied first, then waiting (days since sent), then bounced
+    var out = s.outreach || [], replied = out.filter(function (o) { return o.status === 'replied'; });
+    var order = { replied: 0, 'no reply': 1, bounced: 2 };
+    var outRows = out.slice().sort(function (a, b) { return (order[a.status] - order[b.status]) || ((b.replied || b.sent) - (a.replied || a.sent)); }).map(function (o) {
+      var days = o.sent ? Math.max(0, Math.round((Date.now() - o.sent) / 86400000)) : null;
+      return { title: o.org + ' · ' + o.person, sub: o.subject + (o.kind === 'professor' ? ' (professor)' : '') +
+                 (o.followups ? ', ' + o.followups + ' follow-up' + (o.followups > 1 ? 's' : '') : ''),
+               right: o.status === 'replied' ? 'replied ' + short(o.replied) : o.status === 'bounced' ? 'bounced' : 'no reply' + (days != null ? ', ' + days + ' d' : ''),
+               tone: o.status === 'replied' ? 'ok' : o.status === 'bounced' ? 'bad' : '' };
+    });
     var pages = {
       applied: ['Internships applied to', 'blue', appList(apps)],
       upcoming: ['Upcoming deadlines & events', 'orange', evCards(upcoming, 'Nothing on the calendar in the next 14 days.', 'orange', true)],
       interview: ['Interviewing', 'amber', appList(stage('interview'))],
       offer: ['Offers', 'green', appList(stage('offer'))],
       rejected: ['Rejections', 'red', appList(stage('rejected'))],
+      outreach: ['Cold emails', 'violet', rows(outRows, 'No cold emails found in Sent in the last 12 months.')],
       programs: ['Open programs (' + p.open + ')', 'cyan', p.error ? empty(p.error) : rows(p.list, 'Nothing open right now.')]
     };
     if (pages[sub]) return pageHead(pages[sub][0], 'Home / Internships /', '#/internships') + '<div class="card" style="--c:' + cvar(pages[sub][1]) + '">' + pages[sub][2] + '</div>';
@@ -911,6 +922,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       tile('#/internships/interview', 'amber', 'users', 'Interviewing', n('interview'), '', first('interview', 'none yet'), 'in progress', 'idle'),
       tile('#/internships/offer', 'green', 'check', 'Offers', n('offer'), '', first('offer', 'none yet'), 'accepted', 'ok'),
       tile('#/internships/rejected', 'red', 'x', 'Rejections', n('rejected'), '', first('rejected', 'none'), 'closed', 'idle'),
+      tile('#/internships/outreach', 'violet', 'users', 'Cold emails', String(out.length), 'sent',
+        out.length ? replied.length + ' replied (' + Math.round(replied.length / out.length * 100) + '%)' + (replied[0] ? ', latest ' + replied[0].org : '') : 'none found',
+        replied.length ? replied.length + ' replies' : 'waiting', replied.length ? 'ok' : 'idle'),
       tile('#/internships/programs', 'cyan', 'list', 'Open programs', String(p.open || 0), 'to apply', p.list[0] ? p.list[0].title + ' · ' + p.list[0].right : 'nothing open', p.error ? 'error' : 'tracker', p.error ? 'bad' : 'ok')
     ]) + tasksBody(s);
   }
