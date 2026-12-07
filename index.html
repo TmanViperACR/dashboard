@@ -6047,6 +6047,11 @@ var TS = (function () {
   .tu-tile.done { border-color: var(--green); background: color-mix(in srgb, var(--green) 22%, transparent); }
   .tu-tile b { font: 600 12px var(--mono); white-space: nowrap; }
   .tu-tile:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  /* the fixed Home/OS dock covers the bottom ~90px: fields scrolled into view (focus, Tab, scrollIntoView) land above it */
+  html:has(.tu-tabs) { scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .tu-recap ul { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 14px; }
+  .tu-recap details { border-top: 1px solid var(--line); padding: 8px 0 0; margin-top: 8px; font-size: 14px; }
+  .tu-recap summary { cursor: pointer; min-height: 32px; }
 </style>
 <script>
   // ======================= Personal OS · Tutor =======================
@@ -6054,7 +6059,7 @@ var TS = (function () {
   // timed exams, readiness with an uncertainty band, material + AI. Items never carry answers until tutor.attempt grades them.
   // The Graph lab (ui_tutor_viz.html) and the formula sheet need no server.
   (function () {
-    var TABS = [['', 'Home'], ['practice', 'Practice'], ['review', 'Review'], ['learn', 'Learn'], ['exam', 'Exam'], ['ask', 'Ask'], ['explain', 'Explain back'],
+    var TABS = [['', 'Home'], ['practice', 'Practice'], ['review', 'Review'], ['weak', 'Weak spots'], ['learn', 'Learn'], ['exam', 'Exam'], ['ask', 'Ask'], ['explain', 'Explain back'],
       ['lab', 'Graph lab'], ['formulas', 'Formula sheet'], ['analytics', 'Analytics'], ['material', 'Material']];
     var ENGINE_MISSING = /Unknown OS function/;
     var CONF = [[0.2, 'guess'], [0.4, 'unsure'], [0.6, 'maybe'], [0.8, 'likely'], [0.95, 'certain']]; // engine takes a probability 0–1
@@ -6166,20 +6171,24 @@ var TS = (function () {
         return '<label><input type="radio" name="' + id + '" value="' + esc(c.id) + '"' + (disabled ? ' disabled' : '') + (value === c.id ? ' checked' : '') + '> ' + esc(c.text) + '</label>'; }).join('') + '</div>';
       return '<input id="' + id + '" aria-label="' + esc(label) + '" inputmode="decimal" autocomplete="off" style="max-width:220px"' + (disabled ? ' disabled' : '') + ' value="' + esc(value == null ? '' : value) + '">';
     }
+    // '' when blank, NaN when the whole text is not a number ("0.42abc" is rejected, not read as 0.42)
     function readResp(id, type) {
       if (type === 'choice') { var c = document.querySelector('input[name="' + id + '"]:checked'); return c ? c.value : ''; }
       var el = document.getElementById(id), v = el ? el.value.trim() : '';
-      return v === '' ? '' : parseFloat(v);
+      return v === '' ? '' : /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(v) ? Number(v) : NaN;
     }
+    function respErr(v, blank) { return v === '' || v == null ? blank : typeof v === 'number' && !isFinite(v) ? 'Type a number only, e.g. 0.4271 (no units or letters).' : ''; }
     function readConf() { var c = document.querySelector('input[name="tu-conf"]:checked'); return c ? +c.value : null; }
 
     // ---------- one item (practice / review / learn) ----------
     function itemHtml(S) {
       var it = S.item, done = S.phase === 'feedback', R = S.result;
+      // the engine grades only complete responses for targeted-fix (contrast) and placement items
+      var stepsOk = (it.steps || []).length && !S.remediation && S.mode !== 'diagnostic';
       var conf = '<div><div class="dim" style="font-size:12px;margin-bottom:4px">How sure are you? (required: it trains your calibration and spaces your reviews)</div><div class="tu-conf" role="radiogroup" aria-label="Confidence">' +
         CONF.map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c[0] + '"' + (S.conf === c[0] ? ' checked' : '') + (done ? ' disabled' : '') + '> ' + c[1] + '</label>'; }).join('') + '</div></div>';
       var hints = (S.hints || []).map(function (h, i) { return '<div class="tu-hint"><b>Hint ' + (i + 1) + '</b> ' + esc(h) + '</div>'; }).join('');
-      var steps = !S.stepMode || done ? '' : '<div class="card tu-steps"><div class="tu-label">Step by step (each step is checked by the engine)</div><ol>' + (it.steps || []).map(function (st, i) {
+      var steps = !S.stepMode || done || !stepsOk ? '' : '<div class="card tu-steps"><div class="tu-label">Step by step (each step is checked by the engine)</div><ol>' + (it.steps || []).map(function (st, i) {
         var r = (S.stepResults || {})[i];
         return '<li>' + rich(st.prompt) + '<div class="os-row" style="margin-top:4px">' + respInput('os-f-tu-step-' + i, st.responseType, st.choices, r ? r.value : '', false, 'Answer to step ' + (i + 1)) +
           '<button class="os-btn" onclick="TU.checkStep(' + i + ')">Check step</button>' + (r ? (r.correct ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗ ' + esc(r.feedback || '') + '</span>') : '') + '</div></li>';
@@ -6205,8 +6214,9 @@ var TS = (function () {
           '<label class="os-form" style="max-width:280px">Your answer' + respInput('os-f-tu-ans', it.responseType, it.choices, S.response, false, 'Your answer').replace('<input ', '<input placeholder="e.g. 0.4271" ') + '</label>') + conf + hints + steps +
           '<div class="os-row"><button class="os-btn primary" onclick="TU.submit()">Check answer</button>' +
           ((S.hints || []).length < 3 ? '<button class="os-btn" onclick="TU.hint()">Hint ' + ((S.hints || []).length + 1) + ' of 3</button>' : '') +
-          ((it.steps || []).length ? '<button class="os-btn" onclick="TU.toggleSteps()">' + (S.stepMode ? 'Hide steps' : 'Solve step by step') + '</button>' : '') +
-          '<button class="os-btn" onclick="TU.next()">Skip</button></div>') + fb + '</div>';
+          (stepsOk ? '<button class="os-btn" onclick="TU.toggleSteps()">' + (S.stepMode ? 'Hide steps' : 'Solve step by step') + '</button>' : '') +
+          // placement reissues an unscored item, so Skip would do nothing there
+          (S.mode === 'diagnostic' ? '' : '<button class="os-btn" onclick="TU.next()">Skip</button>') + '</div>') + fb + '</div>';
     }
     function practiceView(mode) {
       var S = OS.state.tuS && OS.state.tuS.mode === mode ? OS.state.tuS : null;
@@ -6227,7 +6237,9 @@ var TS = (function () {
       var banner = S.mode === 'diagnostic' ? '<div class="tu-hint" style="margin-bottom:10px"><b>Placement test</b> · question ' + (S.session.n + 1) + '. The tutor stops when it knows where you start. ' +
           '<button class="os-btn" onclick="TU.setSkill(\'\');TU.start(\'practice\')">Switch to adaptive practice</button></div>'
         : S.mode === 'learn' ? '<div class="tu-hint" style="margin-bottom:10px"><b>Skill practice</b> · ' + esc(skillName(OS.state.tuSkill)) + ' (worked → faded → on your own). ' +
-          '<button class="os-btn" onclick="TU.setSkill(\'\');TU.start(\'practice\')">Switch to adaptive practice</button></div>' : '';
+          '<button class="os-btn" onclick="TU.setSkill(\'\');TU.start(\'practice\')">Switch to adaptive practice</button></div>'
+        : S.mode === 'practice' && OS.state.tuBlock ? '<div class="tu-hint" style="margin-bottom:10px"><b>Today’s session</b> · skill ' + OS.state.tuBlock.i + ' of ' + OS.state.tuBlock.skills.length +
+          (S.skillId ? ': ' + esc(skillName(S.skillId)) : '') + ' <button class="os-btn" onclick="TU.setSkill(\'\');TU.start(\'practice\')">Switch to adaptive practice</button></div>' : '';
       if (S.loading) return head + banner + OS.ui.skeleton(4);
       return head + banner + (S.phase0 === 'worked' ? '<p class="dim" style="font-size:12px">New skill: study the worked steps (use Hint 3 or step-by-step), then answer.</p>' : '') + itemHtml(S);
     }
@@ -6240,9 +6252,9 @@ var TS = (function () {
         var pick = '<label class="os-form" style="display:flex;gap:6px;align-items:center;margin-bottom:10px">Skill <select id="os-f-tu-lskill" onchange="TU.setSkill(this.value);OS.rerender()">' +
           skillOptions(skills, sel) + '</select></label>';
         return pick + view('tutor.lesson', { topicId: topic(), skillId: sel }, function (L) {
-          var ex = L.example, phase = { worked: '1 · Worked example', faded: '2 · Faded example', independent: '3 · On your own' }[L.phase] || L.phase;
+          var ex = L.example, phase = 'Worked example'; // always fully revealed, whatever the mastery phase
           return '<div class="card" style="margin-bottom:12px">' + (L.skill.unit && L.skill.unit !== L.skill.name ? '<div class="tu-label">' + esc(L.skill.unit) + '</div>' : '') + '<h3 class="label">' + esc(L.skill.name) + '</h3><div class="tu-stem">' + rich(L.lesson || L.skill.description || '') + '</div>' +
-            ((L.formulas || []).length ? '<dl class="tu-formula" style="display:grid">' + L.formulas.map(function (f) { return '<dd>' + esc(typeof f === 'string' ? f : (f.name ? f.name + ': ' : '') + (f.formula || f.text || '')) + '</dd>'; }).join('') + '</dl>' : '') + cites(L.citations) + '</div>' +
+            ((L.formulas || []).length ? '<dl class="tu-formula" style="display:grid">' + L.formulas.map(function (f) { return '<dd>' + esc(typeof f === 'string' ? f : (f.name ? f.name + ': ' : '') + (f.formula || f.text || '')) + '</dd>'; }).join('') + '</dl>' : '') + cites(L.citations) + '</div>' + recapCard(L.recap) +
             (ex ? '<div class="card" style="margin-bottom:12px"><div class="tu-label">' + esc(phase) + '</div>' + itemBody(ex, false) +
               '<div class="tu-steps"><ol>' + (ex.steps || []).map(function (s) {
                 return '<li>' + rich(s.prompt) + (s.answer != null ? ' → <b>' + esc(show(s.answer, s.choices)) + '</b>' : '') + (s.explanation ? '<div class="dim">' + rich(s.explanation) + '</div>' : '') + '</li>'; }).join('') + '</ol></div>' +
@@ -6253,15 +6265,46 @@ var TS = (function () {
       });
     }
 
+    // 60-second recap: cited bullets, then retrieval checks you answer in your head before revealing
+    function recapCard(R, noCite) { // noCite: compact (Weak spots); Learn keeps the sources
+      if (!R || !(R.bullets || []).length) return '';
+      return '<div class="card tu-recap" style="margin-bottom:12px"><div class="tu-label">' + esc(R.title || 'Recap') + '</div><ul>' + R.bullets.map(function (b) {
+        return '<li>' + rich(b.text) + (b.citation && !noCite ? ' <span class="dim" style="font-size:12px">[' + esc(b.citation.id || b.citation) + ']</span>' : '') + '</li>'; }).join('') + '</ul>' +
+        (R.retrieval || []).map(function (q, i) { return '<details><summary><b>Check ' + (i + 1) + ':</b> ' + rich(q.question) + '</summary><div style="margin-top:4px">' + rich(q.answer) + '</div></details>'; }).join('') + '</div>';
+    }
+    // Weak spots (R7-4): the skills where the most exam points are at risk, (1 − mastery) × exam weight, each with its recap,
+    // retrieval checks, the course's common mistake, your own recorded mistakes and a one-click practice button. For the last days.
+    function weakView() {
+      return view('tutor.skills', { topicId: topic() }, function (skills) {
+        var risk = function (s) { return (1 - (s.mastery || 0)) * (s.examWeight || 0); };
+        var top = skills.filter(function (s) { return !s.mastered && s.examWeight; }).sort(function (a, b) { return risk(b) - risk(a); }).slice(0, OS.state.tuWeakAll ? 99 : 6);
+        if (!top.length) return OS.ui.empty(skills.length ? 'Every weighted skill is mastered. Take a mock exam to confirm.' : 'This topic has no skills yet.');
+        var tax = (OS.load('tutor.errorTaxonomy', { topicId: topic() }).data || {}).bySkill || [];
+        return '<p class="dim" style="font-size:13px">Ranked by exam points at risk: (1 − mastery) × exam weight. Answer each check in your head before opening it.</p>' + top.map(function (s, i) {
+          var mine = (tax.filter(function (b) { return b.skillId === s.id; })[0] || {}).codes || [];
+          return '<div class="card" style="margin-bottom:12px"><div class="os-row" style="justify-content:space-between;align-items:baseline"><h3 class="label" style="margin:0">' + (i + 1) + ' · ' + esc(s.name) + '</h3>' +
+            '<span class="dim" style="font-size:12px">' + esc(s.unit || '') + ' · mastery ' + pct(s.mastery) + ' · ' + pct(s.examWeight) + ' of the exam</span></div>' +
+            OS.ui.view(OS.load('tutor.lesson', { topicId: topic(), skillId: s.id }), function (L) {
+              var P = L.pedagogy || {};
+              return (P.mistake ? '<div class="tu-hint" style="margin:8px 0"><b>Common mistake</b> ' + rich(P.mistake) + '</div>' : '') +
+                (mine.length ? '<p class="tu-bad" style="font-size:13px;margin:6px 0">Your mistakes here: ' + esc(mine.map(function (c) { return c.code + ' ×' + c.count; }).join(', ')) + '</p>' : '') +
+                recapCard(L.recap, true).replace('class="card tu-recap" style="margin-bottom:12px"', 'class="tu-recap"') +
+                ((L.formulas || []).length ? '<div class="dim" style="font-size:13px;margin-top:6px;font-family:var(--mono)">' + L.formulas.map(function (f) { return esc(typeof f === 'string' ? f : (f.name ? f.name + ': ' : '') + (f.formula || f.text || '')); }).join(' · ') + '</div>' : '');
+            }) +
+            '<div class="os-row" style="margin-top:10px"><button class="os-btn primary" onclick="TU.setSkill(\'' + esc(s.id) + '\');location.hash=\'/os/tutor/practice\';TU.start(\'learn\')">Practice this skill</button>' +
+            '<a class="os-btn" href="#/os/tutor/learn" onclick="TU.setSkill(\'' + esc(s.id) + '\')">Full lesson</a></div></div>';
+        }).join('') + (skills.filter(function (s) { return !s.mastered && s.examWeight; }).length > 6 ? '<button class="os-btn" onclick="OS.state.tuWeakAll=!OS.state.tuWeakAll;OS.rerender()">' + (OS.state.tuWeakAll ? 'Show top 6' : 'Show every unmastered skill') + '</button>' : '');
+      });
+    }
     // faded example: every step but the last is worked; you finish it (graded by the engine, no AI)
     function fadedCard(F, skillId) {
       if (!F || !(F.steps || []).length) return '';
       var last = F.steps[F.steps.length - 1], R = (OS.state.tuFaded || {})[skillId];
-      return '<div class="card" style="margin-bottom:12px"><div class="tu-label">2 · Faded example: finish the last step</div>' + itemBody(F, true) +
+      return '<div class="card" style="margin-bottom:12px"><div class="tu-label">Faded example: finish the last step</div>' + itemBody(F, true) +
         '<div class="tu-steps"><ol>' + F.steps.map(function (st, i) {
           if (st.revealed) return '<li>' + rich(st.prompt) + (st.answer != null ? ' → <b>' + esc(show(st.answer, st.choices)) + '</b>' : '') + (st.explanation ? '<div class="dim">' + rich(st.explanation) + '</div>' : '') + '</li>';
           return '<li><b>Your turn:</b> ' + rich(st.prompt) + '<div class="os-row" style="margin-top:4px">' + respInput('os-f-tu-faded', last.responseType, last.choices, R ? R.value : '', false, 'Your answer to the last step') +
-            '<button class="os-btn primary" onclick="TU.checkFaded(\'' + esc(skillId) + '\')">Check</button>' +
+            '<button class="os-btn primary" onclick="TU.checkFaded(\'' + esc(skillId) + '\',\'' + esc(last.responseType || 'number') + '\')">Check</button>' +
             (R ? (R.correct ? '<span class="tu-ok">✓ ' + esc(R.feedback || 'Correct') + '</span>' : '<span class="tu-bad">✗ ' + esc(R.feedback || '') + '</span>') : '') + '</div></li>';
         }).join('') + '</ol></div></div>';
     }
@@ -6307,7 +6350,9 @@ var TS = (function () {
           '<label class="os-form" style="max-width:280px">Your answer' + respInput('os-f-tu-ans', q.responseType, q.choices, X.responses[q.id], false, 'Your answer') + '</label>') +
         '<div class="dim" style="font-size:12px">How sure are you?</div><div class="tu-conf" role="radiogroup" aria-label="Confidence">' + CONF.map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c[0] + '"' + (X.confs[q.id] === c[0] ? ' checked' : '') + '> ' + c[1] + '</label>'; }).join('') + '</div>' +
         '<div class="os-row"><button class="os-btn primary" onclick="TU.examSave(1)">' + (X.i < X.items.length - 1 ? 'Save and next' : 'Save') + '</button>' + (X.i > 0 ? '<button class="os-btn" onclick="TU.examSave(-1)">Previous</button>' : '') +
-        '<button class="os-btn danger" onclick="TU.examFinish(this)">Finish and grade</button></div>' + (X.err ? '<div class="os-err">' + esc(X.err) + '</div>' : '') + '</div>';
+        '<button class="os-btn danger" onclick="TU.examFinish(this)">Finish and grade</button></div>' +
+        '<div class="os-err" id="tu-exerr" role="alert"' + (X.err ? '' : ' hidden') + '>' + esc(X.err || '') + '</div>' +
+        '<p class="dim" style="font-size:12px;margin:0">Finish saves the answer on screen first. Questions left blank are graded as wrong.</p></div>';
     }
 
     // ---------- AI pages ----------
@@ -6334,11 +6379,12 @@ var TS = (function () {
       if (!pts.length) return OS.ui.empty('No reviews yet.');
       var W = 320, H = 150, L = 34, B = 24, maxD = Math.max.apply(null, pts.map(function (p) { return p.days; })) || 1;
       var X = function (d) { return L + (W - L - 8) * d / maxD; }, Y = function (r) { return 8 + (H - B - 8) * (1 - r); };
+      var lastX = -99; // day labels closer than 16px (0d next to 1d) would overprint: keep the first
       var line = pts.map(function (p, i) { return (i ? 'L' : 'M') + X(p.days).toFixed(1) + ',' + Y(p.retention).toFixed(1); }).join('');
       return '<svg class="tv-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Expected recall: ' + esc(pts.map(function (p) { return p.days + ' days ' + pct(p.retention); }).join(', ')) + '">' +
         '<line class="mk" x1="' + L + '" x2="' + (W - 8) + '" y1="' + Y(0.9) + '" y2="' + Y(0.9) + '"/><text class="mkt" x="' + (W - 60) + '" y="' + (Y(0.9) - 4) + '">target 90%</text>' +
         '<path class="curve" d="' + line + '"/>' + pts.map(function (p) { return '<circle class="dot" cx="' + X(p.days).toFixed(1) + '" cy="' + Y(p.retention).toFixed(1) + '" r="3"><title>' + p.days + ' days: ' + pct(p.retention) + '</title></circle>' +
-          '<text class="tk" x="' + X(p.days).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + p.days + 'd</text>'; }).join('') +
+          (X(p.days) - lastX < 16 ? '' : (lastX = X(p.days), '<text class="tk" x="' + X(p.days).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + p.days + 'd</text>')); }).join('') +
         [0, 0.5, 1].map(function (r) { return '<text class="tk" x="' + (L - 4) + '" y="' + (Y(r) + 3) + '" text-anchor="end">' + pct(r) + '</text>'; }).join('') + '</svg>' +
         '<p class="dim" style="font-size:12px">Review before the curve drops below the line; Review brings due items first.</p>';
     }
@@ -6414,6 +6460,27 @@ var TS = (function () {
           (C.msg ? '<p class="tu-hint" role="status" style="margin-top:8px">' + esc(C.msg) + '</p>' : '');
       }) + '</div>';
     }
+    // "Final in N days": today's block of the engine's cram schedule (tutor.plan.schedule; same cached call as the plan table), one click to start it
+    function todayBlock(p) {
+      var sch = p.schedule || []; // the engine's schedule starts with today (its own day boundary)
+      return sch[0] || ((p.items || []).length ? { items: p.items, estimatedMinutes: p.estimatedMinutes, minuteLimit: p.minutes } : null);
+    }
+    function finalCard(tid, mins) {
+      var st = OS.load('tutor.plan', { topicId: tid, minutes: mins }), p = st.data;
+      if (!p || !p.examDate) return ''; // loading, failed (the plan card below shows why) or no exam date
+      var days = Math.ceil((Date.parse(p.examDate + 'T00:00:00') - Date.now()) / 86400000), b = todayBlock(p);
+      if (days < 0 || !b) return '';
+      var ids = b.items.map(function (x) { return x.skillId; }), B = OS.state.tuBlock;
+      var going = B && B.date === (b.date || '') && B.i > 0 ? (B.i >= B.skills.length ? 'Done for today' : 'In progress: ' + B.i + ' of ' + B.skills.length) : '';
+      return '<div class="card tu-final" style="margin-bottom:14px"><div class="os-row" style="justify-content:space-between;align-items:baseline"><h3 class="label" style="margin:0">' +
+        (days === 0 ? 'Final today' : 'Final in ' + days + ' day' + (days > 1 ? 's' : '')) + ' · ' + esc(TW_WHEN(Date.parse(p.examDate + 'T12:00:00Z'), true)) + '</h3>' +
+        (going ? '<span class="tu-label">' + esc(going) + '</span>' : '') + '</div>' +
+        '<p style="margin:8px 0 4px"><b>Today’s session:</b> about ' + Math.round(b.estimatedMinutes || 0) + ' min, ' + ids.length + ' skill' + (ids.length > 1 ? 's' : '') +
+        (b.expectedMasteryGain ? ', expected mastery gain +' + Math.round(b.expectedMasteryGain * 100) + ' pts' : '') + '</p>' +
+        '<p class="dim" style="font-size:13px;margin:0 0 10px">' + esc(ids.slice(0, 5).map(skillName).join(' → ') + (ids.length > 5 ? ' → +' + (ids.length - 5) + ' more' : '')) + '</p>' +
+        '<div class="os-row"><button class="os-btn primary" onclick="TU.startToday()">' + (going && going !== 'Done for today' ? 'Continue today’s session' : 'Start today’s session') + '</button>' +
+        '<a class="os-btn" href="#/os/tutor/weak">Weak spots</a><span class="dim" style="font-size:12px">Skills in the cram schedule’s order, for a ' + mins + '-minute day (change it with the minute buttons below).</span></div></div>';
+    }
     function homeView() {
       return view('tutor.catalog', {}, function (cat) {
         var tid = topic(), t = cat.topics.filter(function (x) { return x.id === tid; })[0] || cat.topics[0] || {};
@@ -6429,7 +6496,7 @@ var TS = (function () {
             '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.createTopic(this)">Create topic</button><button class="os-btn" onclick="OS.state.tuNewTopic=false;OS.rerender()">Cancel</button></div></div>' : '');
         var mins = OS.state.tuMinutes || 30;
         OS.load('tutor.skills', { topicId: tid }); // names for the plan (skillName reads this cache)
-        return pick + view('tutor.summary', { topicId: tid }, function (s) {
+        return pick + finalCard(tid, mins) + view('tutor.summary', { topicId: tid }, function (s) {
           var r = s.readiness || {}, days = s.examDate ? Math.ceil((Date.parse(s.examDate + 'T00:00:00') - Date.now()) / 86400000) : null;
           return '<div class="os-grid"><div class="card"><h3 class="label">Exam</h3>' + (s.examDate ? '<b>' + esc(TW_WHEN(Date.parse(s.examDate + 'T12:00:00Z'), true)) + '</b><p class="dim">' + (days > 0 ? 'in ' + days + ' days' : days === 0 ? 'today' : 'past') + '</p>' : OS.ui.empty('No exam date set.')) +
               '<div class="os-row"><input type="date" id="os-f-tu-exdate" aria-label="Exam date" value="' + esc(s.examDate || '') + '" style="max-width:170px"><button class="os-btn" onclick="TU.setExam(this)">Set exam date</button></div></div>' +
@@ -6484,11 +6551,21 @@ var TS = (function () {
         if (!title) return alert('Give the topic a name.');
         OS.act(btn, function () { return OS.call('tutor.createTopic', d ? { title: title, examDate: d } : { title: title }).then(function (t) { TU.setTopic(t.id); }); });
       },
-      start: function (mode) { OS.state.tuS = { mode: mode, session: (OS.state.tuS && OS.state.tuS.mode === mode && OS.state.tuS.session) || { n: 0, correct: 0 } }; TU.next(); },
+      // today's plan block: practice walks its skills in order, one item each
+      startToday: function () {
+        var tid = topic(), p = (OS.state['tutor.plan' + JSON.stringify({ topicId: tid, minutes: OS.state.tuMinutes || 30 })] || {}).data, b = p && todayBlock(p);
+        if (!b) return;
+        var ids = b.items.map(function (x) { return x.skillId; }), B = OS.state.tuBlock;
+        if (!(B && B.date === (b.date || '') && B.i < B.skills.length && B.skills.join() === ids.join())) B = { date: b.date || '', skills: ids, i: 0 };
+        OS.state.tuSkill = ''; location.hash = '/os/tutor/practice'; TU.start('practice', B);
+      },
+      start: function (mode, block) { OS.state.tuBlock = block || null; OS.state.tuS = { mode: mode, session: (OS.state.tuS && OS.state.tuS.mode === mode && OS.state.tuS.session) || { n: 0, correct: 0 } }; TU.next(); },
       next: function () {
-        var S = OS.state.tuS || { mode: 'practice', session: { n: 0, correct: 0 } }, mode = S.mode;
+        var S = OS.state.tuS || { mode: 'practice', session: { n: 0, correct: 0 } }, mode = S.mode, B = mode === 'practice' && OS.state.tuBlock;
+        if (B && B.i >= B.skills.length) { OS.state.tuBlock = null; OS.state.tuS = { mode: mode, session: S.session, info: 'Today’s session is done (' + B.skills.length + ' skills). Keep going with adaptive practice or come back tomorrow.' }; return paint(); }
+        var skillId = B ? B.skills[B.i++] : OS.state.tuSkill || undefined;
         OS.state.tuS = { mode: mode, session: S.session, loading: true }; paint();
-        OS.call('tutor.next', { topicId: topic(), mode: mode, skillId: OS.state.tuSkill || undefined }).then(function (r) {
+        OS.call('tutor.next', { topicId: topic(), mode: mode, skillId: skillId }).then(function (r) {
           if (!r || !r.item) { OS.state.tuS = { mode: mode, session: S.session, info: mode === 'diagnostic' ? 'Placement done: the tutor now knows where to start. Go to Practice.' : 'Nothing to do in this mode right now.' }; return paint(); }
           var sk = (OS.state['tutor.skills' + JSON.stringify({ topicId: topic() })] || {}).data || [], k = sk.filter(function (x) { return x.id === r.skillId; })[0];
           OS.state.tuS = { mode: mode, session: S.session, item: r.item, skillId: r.skillId, phase0: r.phase, phase: 'answer', hints: [], started: Date.now(), masteryBefore: k ? k.mastery : null, remediation: r.remediation || null,
@@ -6496,15 +6573,18 @@ var TS = (function () {
           paint();
         }).catch(function (e) { OS.state.tuS = { mode: mode, session: S.session, error: String(e && e.message || e) }; paint(); });
       },
-      checkFaded: function (skillId) {
-        var v = readResp('os-f-tu-faded', (document.getElementById('os-f-tu-faded') || {}).tagName === 'SELECT' ? 'choice' : 'number');
-        if (v === '' || (typeof v === 'number' && !isFinite(v))) return alert('Enter your answer to the last step.');
-        OS.call('tutor.checkFaded', { skillId: skillId, response: { value: v } }).then(function (r) {
-          (OS.state.tuFaded = OS.state.tuFaded || {})[skillId] = { value: v, correct: r.correct, feedback: r.feedback + (r.correct && r.answer != null ? ' (answer ' + show(r.answer) + ')' : '') };
+      checkFaded: function (skillId, type) {
+        var v = readResp('os-f-tu-faded', type), err = respErr(v, 'Enter your answer to the last step.');
+        if (err) return alert(err);
+        OS.call('tutor.checkFaded', { topicId: topic(), skillId: skillId, response: { value: v } }).then(function (r) {
+          (OS.state.tuFaded = OS.state.tuFaded || {})[skillId] = { value: v, correct: r.correct, feedback: r.feedback + (r.correct && r.answer != null ?' (answer ' + show(r.answer) + ')' : '') };
           paint();
         }).catch(function (e) { alert(e.message || e); });
       },
-      keep: function () { var S = OS.state.tuS; S.response = readResp('os-f-tu-ans', S.item.responseType); S.conf = readConf(); },
+      keep: function () { // the typed text, not the parsed number, so a half-typed answer survives a re-render
+        var S = OS.state.tuS, el = document.getElementById('os-f-tu-ans');
+        S.response = S.item.responseType === 'choice' || !el ? readResp('os-f-tu-ans', S.item.responseType) : el.value; S.conf = readConf();
+      },
       hint: function () {
         var S = OS.state.tuS, lvl = (S.hints || []).length + 1;
         TU.keep();
@@ -6513,7 +6593,8 @@ var TS = (function () {
       toggleSteps: function () { var S = OS.state.tuS; TU.keep(); S.stepMode = !S.stepMode; paint(); },
       checkStep: function (i) {
         var S = OS.state.tuS, st = S.item.steps[i], v = readResp('os-f-tu-step-' + i, st.responseType), conf = readConf();
-        if (v === '' || (typeof v === 'number' && !isFinite(v))) return alert('Enter a value for this step.');
+        var err = respErr(v, 'Enter a value for this step.');
+        if (err) return alert(err);
         if (conf == null) return alert('Pick how sure you are first.');
         TU.keep();
         OS.call('tutor.attempt', { itemId: S.item.id, response: v, confidence: conf, stepIndex: i, mode: S.mode, elapsedMs: Date.now() - S.started }).then(function (r) {
@@ -6522,8 +6603,9 @@ var TS = (function () {
       },
       submit: function () {
         var S = OS.state.tuS, resp = readResp('os-f-tu-ans', S.item.responseType), conf = readConf();
+        var err = respErr(resp, 'Enter an answer first.');
+        if (err) return alert(err); // the typed text stays in the box (no re-render)
         S.response = resp; S.conf = conf;
-        if (resp === '' || (typeof resp === 'number' && !isFinite(resp))) return alert('Enter an answer first.');
         if (conf == null) return alert('Pick how sure you are first.');
         OS.call('tutor.attempt', { itemId: S.item.id, response: resp, confidence: conf, elapsedMs: Date.now() - S.started, mode: S.mode, requestId: S.item.id + ':' + S.started }).then(function (R) {
           S.result = R; S.phase = 'feedback'; S.session.n++; if (R.correct) S.session.correct++;
@@ -6554,20 +6636,37 @@ var TS = (function () {
           if (!left) TU.examFinish(null);
         }, 1000);
       },
-      examSave: function (dir) {
-        var X = OS.state.tuExam, q = X.items[X.i], v = readResp('os-f-tu-ans', q.responseType), conf = readConf(), move = function () { X.i = Math.max(0, Math.min(X.items.length - 1, X.i + dir)); X.shownAt = Date.now(); paint(); };
-        X.err = '';
-        if (v === '' || v == null || (typeof v === 'number' && !isFinite(v))) return move(); // leaving a question blank is allowed
-        if (conf == null) { X.err = 'Pick how sure you are, or leave the answer blank.'; return paint(); }
-        X.responses[q.id] = v; X.confs[q.id] = conf;
-        OS.call('tutor.answerExam', { id: X.id, itemId: q.id, response: v, confidence: conf, elapsedMs: Date.now() - X.shownAt }).then(function () { X.saved[q.id] = true; move(); })
-          .catch(function (e) { X.err = String(e.message || e); paint(); });
+      // shown in place, without a re-render, so the answer being typed stays on screen
+      examErr: function (msg) { var X = OS.state.tuExam, el = document.getElementById('tu-exerr'); X.err = msg; if (el) { el.textContent = msg; el.hidden = !msg; } },
+      // saves the answer on screen if it is new or changed; resolves true when there is nothing (left) to save
+      examStore: function () {
+        var X = OS.state.tuExam, q = X.items[X.i], v = readResp('os-f-tu-ans', q.responseType), conf = readConf();
+        if (v === '') return Promise.resolve(true); // leaving a question blank is allowed
+        var err = respErr(v, '');
+        if (err) return Promise.reject(new Error(err));
+        if (conf == null) return Promise.reject(new Error('Pick how sure you are, or clear the answer to leave it blank.'));
+        if (X.saved[q.id] && X.responses[q.id] === v && X.confs[q.id] === conf) return Promise.resolve(true);
+        return OS.call('tutor.answerExam', { id: X.id, itemId: q.id, response: v, confidence: conf, elapsedMs: Date.now() - X.shownAt })
+          .then(function () { X.responses[q.id] = v; X.confs[q.id] = conf; X.saved[q.id] = true; return true; });
       },
+      examSave: function (dir) {
+        var X = OS.state.tuExam;
+        TU.examErr('');
+        TU.examStore().then(function () { X.i = Math.max(0, Math.min(X.items.length - 1, X.i + dir)); X.shownAt = Date.now(); paint(); })
+          .catch(function (e) { TU.examErr(String(e.message || e)); });
+      },
+      // btn == null: the timer ran out, so a draft that cannot be saved (no confidence, not a number) is dropped rather than blocking grading
       examFinish: function (btn) {
         var X = OS.state.tuExam;
-        if (!X || X.result) return;
-        clearInterval(TU.timer);
-        OS.call('tutor.finishExam', { id: X.id }).then(function (r) { X.result = r; OS.invalidate('tutor.'); paint(); }).catch(function (e) { X.err = String(e.message || e); paint(); });
+        if (!X || X.result || X.finishing) return;
+        var blanks = X.items.filter(function (q, i) { return !X.saved[q.id] && !(i === X.i && readResp('os-f-tu-ans', q.responseType) !== ''); }).length;
+        if (btn && blanks && !confirm(blanks + ' question' + (blanks > 1 ? 's are' : ' is') + ' blank and will be graded as wrong. Finish and grade now?')) return;
+        X.finishing = true; TU.examErr('');
+        var store = TU.examStore();
+        (btn ? store : store.catch(function () { return true; })).then(function () {
+          clearInterval(TU.timer);
+          return OS.call('tutor.finishExam', { id: X.id }).then(function (r) { X.result = r; OS.invalidate('tutor.'); });
+        }).then(function () { X.finishing = false; paint(); }, function (e) { X.finishing = false; TU.examErr(String(e.message || e)); });
       },
       ask: function () {
         var q = document.getElementById('os-f-tu-q').value.trim();
@@ -6626,14 +6725,14 @@ var TS = (function () {
 
     OS.register({ id: 'tutor', name: 'Tutor', order: 7, render: function (sub) {
       var body = sub === 'practice' ? practiceView(OS.state.tuS && OS.state.tuS.mode === 'diagnostic' ? 'diagnostic' : OS.state.tuS && OS.state.tuS.mode === 'learn' ? 'learn' : 'practice')
-        : sub === 'review' ? practiceView('review') : sub === 'learn' ? learnView() : sub === 'exam' ? examView() : sub === 'ask' ? askView() : sub === 'explain' ? explainView()
+        : sub === 'review' ? practiceView('review') : sub === 'weak' ? weakView() : sub === 'learn' ? learnView() : sub === 'exam' ? examView() : sub === 'ask' ? askView() : sub === 'explain' ? explainView()
         : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView() : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
       return tabs(sub) + body;
     } });
     [['tutor.practice', 'Tutor: practice problems', 'practice', 'quiz me stats practice problems'], ['tutor.exam', 'Tutor: exam simulator', 'exam', 'exam test final sta301 timed'],
       ['tutor.lab', 'Tutor: graph lab', 'lab', 'graph normal t chi square clt confidence interval power regression'], ['tutor.formulas', 'Tutor: formula sheet', 'formulas', 'formulas cheat sheet sta301'],
       ['tutor.learn', 'Tutor: learn a skill', 'learn', 'teach me lesson worked example'], ['tutor.ask', 'Tutor: ask a question', 'ask', 'explain why tutor chat'],
-      ['tutor.review', 'Tutor: spaced review', 'review', 'review due flashcards spaced repetition'], ['tutor.analytics', 'Tutor: progress and readiness', 'analytics', 'mastery readiness calibration progress']
+      ['tutor.review', 'Tutor: spaced review', 'review', 'review due flashcards spaced repetition'], ['tutor.weak', 'Tutor: weak spots before the final', 'weak', 'weak spots weakest skills night before final cram recap'], ['tutor.analytics', 'Tutor: progress and readiness', 'analytics', 'mastery readiness calibration progress']
     ].forEach(function (c) { OS.command({ id: c[0], title: c[1], group: 'Navigation', keywords: c[3], level: 'read', run: function () { location.hash = '/os/tutor/' + c[2]; } }); });
     OS.command({ id: 'tutor.ztable', title: 'Tutor: z / t / χ² / F tables', group: 'Navigation', keywords: 'z table t table critical value lookup', level: 'read',
       run: function () { TVL.cur = 'tables'; location.hash = '/os/tutor/lab'; } });
