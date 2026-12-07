@@ -1323,7 +1323,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     rerender: function () { if (/^#\/os(\/|$)/.test(location.hash)) OS.paint(); },
     page: function (parts) {
       var m = OS.modules.filter(function (x) { return x.id === parts[0]; })[0] || OS.modules.filter(function (x) { return x.id === 'overview'; })[0];
-      var nav = '<div class="os-nav">' + OS.modules.slice().sort(function (a, b) { return (a.order || 50) - (b.order || 50); }).map(function (x) {
+      var nav = '<div class="os-nav">' + OS.modules.slice().sort(function (a, b) { return (a.order == null ? 50 : a.order) - (b.order == null ? 50 : b.order); }).map(function (x) {
         return '<a href="#/os/' + x.id + '" class="' + (m && x.id === m.id ? 'on' : '') + '">' + esc(x.name) + '</a>';
       }).join('') + '</div>';
       var body;
