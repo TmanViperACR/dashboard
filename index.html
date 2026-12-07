@@ -633,7 +633,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       var spark = s.kind === 'brand' ? bars(sumByDay(s.platforms, 28), cvar(s.color), 'spark') : '';
       return tile('#/' + s.id, s.color, s.icon, s.name, v, s.headline.label, s.summary, s.badge, s.tone, spark, acct ? 'live-rh-tile' : '');
     }).join('') + '</div>';
-    return strip + three + two + week + t;
+    // Personal OS intelligence strip (ui_overview.html fills it; empty until the OS modules load)
+    var osStrip = window.OS && OS.homeStrip ? '<div id="os-home">' + OS.homeStrip() + '</div>' : '';
+    return strip + osStrip + three + two + week + t;
   }
 
   // Gmail and weather arrive already shaped as rows (title, sub, right, url, tone).
@@ -1994,6 +1996,791 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     OS.command({ id: 'twin.ask', title: 'Ask my twin a planning question', group: 'AI', keywords: 'prioritize plan week advice', level: 'internal',
       run: function () { location.hash = '/os/twin'; setTimeout(function () { var t = document.getElementById('os-f-twask'); if (t) t.focus(); }, 80); } });
   })();
+</script>
+
+<style>
+  .rl-workspace { display:grid; gap:14px; min-width:0; }
+  .rl-workspace .os-row { justify-content:space-between; }
+  .rl-workspace .os-form .os-row { justify-content:flex-start; }
+  .rl-detail { display:grid; gap:14px; min-width:0; }
+  .rl-chart-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:12px; }
+  .rl-chart { margin:0; min-width:0; padding:12px; background:var(--card2); border:1px solid var(--line); border-radius:10px; }
+  .rl-chart figcaption { font-weight:600; margin-bottom:8px; }
+  .rl-chart svg { display:block; width:100%; height:auto; color:var(--muted); }
+  .rl-chart .rl-axis { fill:currentColor; font:11px var(--mono); }
+  .rl-chart .rl-gridline { stroke:var(--line); }
+  .rl-chart .rl-up { fill:var(--blue); }
+  .rl-chart .rl-down { fill:var(--red); }
+  .rl-notes { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .rl-workspace button, .rl-workspace .os-nav a, .rl-workspace .os-act, #rl-form button { min-height:44px; }
+  .rl-workspace .os-nav a, .rl-workspace a.os-btn { display:inline-flex; align-items:center; }
+  .rl-workspace :focus-visible, #rl-form :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  .rl-sort { color:inherit; font:inherit; letter-spacing:inherit; text-transform:inherit; background:none; border:0; cursor:pointer; padding:0; }
+</style>
+<script>
+var ResearchUI = (function () {
+  var api = {};
+  var tabs = { projects:'Projects', experiments:'Experiments', strategies:'Strategies', datasets:'Datasets', integrity:'Integrity', knowledge:'Knowledge' };
+  var projectFields = {
+    name:'Project name', objective:'Objective', question:'Research question', hypothesis:'Hypothesis', background:'Background', methodology:'Methodology',
+    expectedOutcome:'Expected outcome', successCriteria:'Success criteria', datasets:'Dataset references', repos:'Repositories', notes:'Notes',
+    conclusions:'Conclusions', nextSteps:'Next steps', tags:'Tags'
+  };
+  var statuses = ['Idea','Planning','In progress','Testing','Under review','Validated','Rejected','Archived'];
+  var resultTypes = ['real','hypothetical','paper','live'];
+  var experimentFields = { title:'Experiment title', hypothesis:'Hypothesis tested', datasetVersion:'Dataset version', codeVersion:'Code version',
+    gitCommit:'Git commit', environment:'Runtime environment', notes:'Notes', reproduction:'Reproduction command or instructions', benchmark:'Benchmark', results:'Results' };
+  var strategyFields = { name:'Strategy name', description:'Description', entry:'Entry rules', exit:'Exit rules', sizing:'Sizing', risk:'Risk management',
+    universe:'Universe', timeframe:'Timeframe', marketAssumptions:'Market assumptions', costAssumptions:'Cost assumptions', benchmark:'Benchmark', notes:'Notes' };
+  var datasetFields = { name:'Dataset name', version:'Version', source:'Source', description:'Description', schema:'Schema', startDate:'Start date',
+    endDate:'End date', frequency:'Frequency', missingData:'Missing-data statistics', license:'License', lastUpdate:'Last update', validation:'Validation',
+    location:'Local path or URL' };
+  var metricLabels = { observations:'Return observations', totalReturn:'Total return', annualizedReturn:'Annualized return', sharpe:'Sharpe', sortino:'Sortino',
+    maxDrawdown:'Max drawdown', calmar:'Calmar', winRate:'Trade win rate', profitFactor:'Profit factor', expectancy:'Expectancy per trade',
+    avgWinner:'Average winning trade', avgLoser:'Average losing trade', trades:'Closed trades', turnover:'Turnover', exposure:'Mean gross exposure',
+    costs:'Costs', slippage:'Slippage', benchmarkReturn:'Benchmark return', excessReturn:'Excess return', informationRatio:'Information ratio' };
+  var percentage = /Return$|Drawdown$|^winRate$|^turnover$|^exposure$/;
+  function fmt(value, pct) {
+    return value == null ? '—' : (pct ? (value * 100).toFixed(2) + '%' : Number(value.toFixed(3)).toLocaleString());
+  }
+  function href(section, id, compare) {
+    return '#/os/research/' + section + (id ? '/' + encodeURIComponent(id) : '') + (compare ? '/' + encodeURIComponent(compare) : '');
+  }
+  function link(section, id, label) { return '<a href="' + esc(href(section, id)) + '">' + esc(label || id) + '</a>'; }
+  function button(label, expression) { return '<button class="os-btn" type="button" onclick="' + esc(expression) + '">' + esc(label) + '</button>'; }
+  function action(method) { return 'ResearchUI.' + method + '(' + Array.prototype.slice.call(arguments, 1).map(function (x) { return JSON.stringify(x); }).join(',') + ')'; }
+  function badge(value) { return OS.ui.badge(value, value === 'hypothetical' ? 'warn' : 'info'); }
+  function col(key, label, fmt) { return { key:key, label:label, fmt:fmt }; }
+  function table(id, data, cols, empty) { return OS.ui.table('rl-' + id, data, cols, { empty:empty })
+      .replace('placeholder="Filter…"', 'placeholder="Filter…" aria-label="Filter table"')
+      .replace(/<th (onclick="[^"]+")>(.*?)<\/th>/g, '<th scope="col"><button class="rl-sort" type="button" $1>$2</button></th>'); }
+  function section(title, content) { return '<section class="card rl-detail"><h3>' + esc(title) + '</h3>' + content + '</section>'; }
+  function details(row, labels) {
+    var items = {};
+    Object.keys(labels).forEach(function (k) { if (row[k] != null && row[k] !== '') items[labels[k]] = row[k]; });
+    return '<div class="rl-notes">' + OS.ui.kv(items) + '</div>';
+  }
+  function schema(map, row, required, short) {
+    return Object.keys(map).map(function (name) {
+      return { name:name, label:map[name], type:/Date$|^lastUpdate$/.test(name) ? 'date' : short.indexOf(name) >= 0 ? 'text' : 'textarea',
+        value:row[name], required:required.indexOf(name) >= 0 };
+    });
+  }
+  function select(name, label, options, value) { return { name:name, label:label, type:'select', options:options, value:value }; }
+  function jsonField(name, label, value, help) {
+    return { name:name, label:label, type:'textarea', value:value == null ? '' : JSON.stringify(value, null, 2), help:help };
+  }
+  function number(name, label, value, help) { return { name:name, label:label, type:'number', value:value, help:help }; }
+  function choices(rows, label, none) {
+    return [{ value:'', label:none }].concat(rows.map(function (r) { return { value:r.id, label:label(r) }; }));
+  }
+  function workspace() { return OS.load('research.workspace').data; }
+  function modal(title, fields, label, submit) {
+    api.submit = function (event) {
+      var form = event.currentTarget, btn = form.querySelector('button[type=submit]');
+      var error = form.querySelector('[role=alert]');
+      error.textContent = '';
+      btn.disabled = true;
+      Promise.resolve().then(function () { return submit(OS.ui.read('rl-form')); }).catch(function (e) {
+        error.textContent = e.message || String(e);
+      }).finally(function () { btn.disabled = false; });
+    };
+    OS.ui.modal(title, OS.ui.form('rl-form', fields, label, 'ResearchUI.submit(event)'));
+    var form = document.getElementById('rl-form');
+    form.insertAdjacentHTML('beforeend', '<div class="os-err" role="alert"></div>');
+    form.querySelector('input, select, textarea, button').focus();
+  }
+  function save(fn, args, sectionName, id) {
+    return OS.call('research.' + fn, args).then(function (rec) {
+      OS.ui.close();
+      OS.invalidate('research.');
+      var target = href(sectionName, id === true ? rec.id : id);
+      if (location.hash === target) OS.rerender();
+      else location.hash = target;
+    });
+  }
+  api.edit = function (kind, id) {
+    var data = workspace();
+    if (!data) return;
+    var row = id ? data[kind].find(function (r) { return r.id === id; }) : {};
+    if (!row) return;
+    var fields, fn, label;
+    if (kind === 'projects') {
+      label = 'project'; fn = 'saveProject';
+      fields = schema(projectFields, row, ['name'], ['name','tags']).slice();
+      fields.splice(1, 0, select('status','Status',statuses,row.status || 'Idea'));
+    } else if (kind === 'datasets') {
+      label = 'dataset version'; fn = 'saveDataset';
+      fields = schema(datasetFields, row, ['name','version'], ['name','version','source','frequency','license','location']);
+      fields.splice(2, 0, select('format','Format',['CSV','JSON','Parquet'],'CSV'), number('rows','Row count'));
+      fields.push(jsonField('examples','Inline sample (JSON)',null,'Optional. Keep the original dataset at its recorded path or URL.'));
+    } else if (kind === 'knowledge') {
+      label = 'knowledge entry'; fn = 'saveKnowledge';
+      fields = schema({title:'Title',text:'Evidence or notes',source:'Source citation or URL'},row,['title','text'],['title','source']);
+      fields.splice(1,0,select('kind','Type',['Note','Paper','Finding','Repository'],'Note'));
+    } else {
+      label = 'strategy'; fn = 'saveStrategy';
+      fields = schema(strategyFields,row,['name'],['name','timeframe','benchmark']);
+      var runs = choices(data.experiments,function (r) { return r.title + ' (' + r.resultType + ')'; },'No run linked');
+      fields.push(select('historicalId','Historical experiment',runs,row.historicalId),select('outOfSampleId','Out-of-sample experiment',runs,row.outOfSampleId));
+    }
+    modal((id ? 'Edit ' : 'Add ') + label, fields, 'Save ' + label, function (values) {
+      if (row.id) { values.id = row.id; values.rev = row.rev; }
+      if (values.examples) values.examples = JSON.parse(values.examples); else delete values.examples;
+      return save(fn, values, kind, kind !== 'knowledge');
+    });
+  };
+  api.record = function (projectId, versionOf) {
+    var data = workspace();
+    if (!data) return;
+    if (!data.projects.length) { location.hash = href('projects'); api.edit('projects'); return; }
+    var row = versionOf ? OS.load('research.experiment', { id:versionOf }).data : {};
+    if (!row) return;
+    var fields = schema(experimentFields,row,['title'],['title','datasetVersion','codeVersion','gitCommit','environment','benchmark']);
+    fields.splice(1,0,select('projectId','Project',choices(data.projects,function (p) { return p.name; },'Select a project'),row.projectId || projectId),
+      select('resultType','Result type',resultTypes,row.resultType || 'hypothetical'),
+      select('datasetId','Registered dataset',choices(data.datasets,function (d) { return d.name + ' · ' + d.version; },'Use a version reference'),row.datasetId));
+    fields.push({name:'date',label:'Experiment date',type:'date',value:row.date},
+      number('runtimeMs','Runtime (ms)',row.runtimeMs),number('randomSeed','Random seed',row.randomSeed),
+      number('periodsPerYear','Observations per year',row.periodsPerYear,'Required for annualized returns and ratios.'),
+      number('rollingWindow','Rolling Sharpe window (observations)',row.rollingWindow,'Defaults to 20.'),
+      select('verdict','Hypothesis verdict',[{value:'',label:'No verdict'},'validated','rejected'],row.verdict),
+      jsonField('series','Return or equity series (JSON)',row.series,'Up to 500 ordered observations. Each needs a date or ISO timestamp and equity or decimal return. Optional fields: benchmarkEquity or benchmarkReturn, exposure (gross), turnover and regime.'),
+      jsonField('trades','Closed trade ledger (JSON)',row.trades,'Use pnl for net P&L. Optional fields: costs, slippage and notional.'),
+      jsonField('parameters','Parameters (JSON)',row.parameters),jsonField('reportedMetrics','Externally reported metrics (JSON)',row.reportedMetrics),
+      jsonField('artifacts','Artifact references (JSON)',row.artifacts,'Use short labels and paths or URLs.'),
+      jsonField('visualizations','Visualization references (JSON)',row.visualizations),
+      jsonField('sensitivity','Parameter sensitivity cells (JSON)',row.sensitivity,'Each cell needs x and y labels and a numeric value.'),
+      jsonField('integrity','Integrity evidence (JSON)',row.integrity,'Use issue keys from Integrity. Give the observed evidence for each issue.'),
+      jsonField('auditInputs','Rule inputs (JSON)',row.auditInputs,'See accepted dates, test inputs and cost inputs under Integrity.'),
+      {name:'skills',label:'Skills demonstrated',value:(row.skills || []).join(', '),help:'Separate skill names or IDs with commas.'});
+    var requestId = 'ui-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+    modal(versionOf ? 'Record linked correction' : 'Record experiment', fields, 'Record experiment', function (values) {
+      ['series','trades','parameters','reportedMetrics','artifacts','visualizations','sensitivity','integrity','auditInputs'].forEach(function (key) {
+        if (values[key]) {
+          try { values[key] = JSON.parse(values[key]); } catch (e) { throw new Error(key + ' must contain valid JSON.'); }
+        } else delete values[key];
+      });
+      values.skills = values.skills.split(',').map(function (skill) { return skill.trim(); }).filter(Boolean);
+      values.requestId = requestId;
+      if (versionOf) values.versionOf = versionOf;
+      return save('recordExperiment',values,'experiments',true);
+    });
+  };
+  api.warning = function (id) {
+    var data = workspace(), row = data && data.warnings.find(function (w) { return w.id === id; });
+    if (!row) return;
+    modal(row.issue,[select('status','Review status',['investigating','confirmed','dismissed','resolved'],row.status === 'open' ? 'investigating' : row.status),
+      {name:'note',type:'textarea',label:'Verification evidence',required:true}],'Save review',function (a) {
+      a.id = id;
+      return save('reviewWarning',a,'integrity',id);
+    });
+  };
+  api.question = function (id, compareId) {
+    modal('Ask the research assistant',[{name:'question',type:'textarea',label:'Research question',help:'Ask about the methodology, robustness, interpretation or next experiment.'}],
+      'Analyze',function (values) {
+        return OS.call('research.aiReview',{experimentId:id,compareId:compareId,question:values.question}).then(function (result) {
+          OS.ui.modal('Research analysis','<p class="rl-notes" role="status">' + esc(result.setup || result.error || result.text || 'No response received.') + '</p>');
+        });
+      });
+  };
+  api.search = function (event) {
+    event.preventDefault();
+    OS.state.rlQuery = OS.ui.read('rl-search').q.trim();
+    if (document.activeElement) document.activeElement.blur();
+    OS.rerender();
+  };
+  function chart(title, body, height, empty) {
+    return '<figure class="rl-chart"><figcaption>' + esc(title) + '</figcaption>' +
+      (body ? '<svg viewBox="0 0 380 ' + height + '" role="img" aria-label="' + esc(title) + '">' + body + '</svg>' : OS.ui.empty(empty || 'No observations for this chart.')) + '</figure>';
+  }
+  function line(title, lines, pct) {
+    var points = [], colors = ['var(--blue)','var(--amber)'];
+    lines.forEach(function (l) { points = points.concat(l.points); });
+    if (!points.length) return chart(title);
+    var min = Math.min.apply(null,points.map(function (p) { return p.value; }));
+    var max = Math.max.apply(null,points.map(function (p) { return p.value; }));
+    var dates = points.map(function (p) { return Date.parse(p.date); });
+    var start = Math.min.apply(null,dates), end = Math.max.apply(null,dates);
+    function x(point) { return 56 + (start === end ? 153 : (Date.parse(point.date) - start) * 306 / (end - start)); }
+    function y(value) { return max === min ? 64 : 10 + (max - value) * 100 / (max - min); }
+    var body = [min,(max + min) / 2,max].filter(function (v,i,a) { return a.indexOf(v) === i; }).map(function (v) {
+      return '<line class="rl-gridline" x1="54" x2="368" y1="' + y(v) + '" y2="' + y(v) + '"/><text class="rl-axis" x="50" text-anchor="end" y="' + (y(v)+4) + '">' + esc(fmt(v,pct)) + '</text>';
+    }).join('');
+    body += '<text class="rl-axis" x="56" y="130">' + new Date(start).toISOString().slice(0,10) +
+      '</text><text class="rl-axis" x="368" text-anchor="end" y="130">' + new Date(end).toISOString().slice(0,10) + '</text>';
+    body += lines.map(function (l,i) {
+      var path = l.points.map(function (p,j) { return (j ? 'L' : 'M') + x(p).toFixed(1) + ' ' + y(p.value).toFixed(1); }).join(' ');
+      var last = l.points[l.points.length - 1];
+      if (!last) return '';
+      return '<path d="' + path + '" fill="none" stroke="' + colors[i] + '" stroke-width="2" ' + (i ? 'stroke-dasharray="5 3"' : '') +
+        '/><circle cx="' + x(last) + '" cy="' + y(last.value) + '" r="3" fill="' + colors[i] + '"><title>' + esc(l.label + ' ' + last.date + ' ' + fmt(last.value,pct)) +
+        '</title></circle><text class="rl-axis" x="' + (i ? 215 : 56) + '" y="150" fill="' + colors[i] + '">' + esc(l.label.slice(0,23)) + '</text>';
+    }).join('');
+    return chart(title,body,158);
+  }
+  function histogram(title, data, pct) {
+    if (!data.length) return chart(title);
+    var min = Math.min.apply(null,data), max = Math.max.apply(null,data), count = max === min ? 1 : 12;
+    var step = (max - min) / count, buckets = Array(count).fill(0);
+    data.forEach(function (v) { buckets[step ? Math.min(count - 1,Math.floor((v - min) / step)) : 0]++; });
+    var largest = Math.max.apply(null,buckets), width = 320 / count;
+    var bars = buckets.map(function (n,i) {
+      var h = n * 84 / largest;
+      return '<rect class="rl-up" x="' + (32 + i * width) + '" y="' + (100-h) + '" width="' + (width - 3) + '" height="' + h + '"><title>' +
+        esc(fmt(min+i*step,pct) + ' to ' + fmt(min+(i+1)*step,pct) + ' · ' + n + ' observations') + '</title></rect>';
+    }).join('');
+    return chart(title,bars + '<text class="rl-axis" x="32" y="120">' + esc(fmt(min,pct)) + '</text><text class="rl-axis" text-anchor="end" x="352" y="120">' + esc(fmt(max,pct)) + '</text>',130);
+  }
+  function heat(title, cells, pct, columns) {
+    if (!cells.length) return chart(title);
+    var max = Math.max.apply(null,cells.map(function (c) { return Math.abs(c.value || 0); })) || 1;
+    var width = 376 / columns;
+    return chart(title,cells.map(function (cell,i) {
+      var x = (i % columns) * width + 2, y = Math.floor(i / columns) * 32;
+      var v = cell && cell.value, opacity = v == null ? 0 : 0.16 + Math.min(1,Math.abs(v)/max)*0.48;
+      return '<g><title>' + esc(cell.name + ' · ' + fmt(v,pct)) + '</title><rect x="' + x + '" y="' + (y+2) +
+        '" width="' + (width-4) + '" height="27" rx="4" class="' + (v < 0 ? 'rl-down' : 'rl-up') + '" fill-opacity="' + opacity + '"/>' +
+        '<text class="rl-axis" x="' + (x+5) + '" y="' + (y+13) + '">' + esc(cell.name.slice(0,Math.floor(width/7))) + '</text>' +
+        '<text class="rl-axis" x="' + (x+5) + '" y="' + (y+25) + '">' + esc(fmt(v,pct).slice(0,Math.floor(width/7))) + '</text></g>';
+    }).join(''),Math.ceil(cells.length/columns)*32);
+  }
+  function sensitivity(cells) {
+    if (!cells.length) return chart('Parameter sensitivity');
+    var xs = Array.from(new Set(cells.map(function (c) { return c.x; })));
+    var ys = Array.from(new Set(cells.map(function (c) { return c.y; })));
+    if (xs.length > 12 || ys.length > 20) return '<figure class="rl-chart"><figcaption>Parameter sensitivity</figcaption>' +
+      table('sensitivity',cells,[col('x','X'),col('y','Y'),col('value','Result')]) + '</figure>';
+    var grid = [];
+    ys.forEach(function (y) { xs.forEach(function (x) {
+      var c = cells.find(function (cell) { return cell.x === x && cell.y === y; });
+      grid.push({ name:x + ' / ' + y, value:c ? c.value : null });
+    }); });
+    return heat('Parameter sensitivity',grid,false,xs.length);
+  }
+  function correlation(a,b) {
+    var dates = Object.create(null), pairs = [];
+    b.forEach(function (point) { dates[point.date] = point.value; });
+    a.forEach(function (point) { if (dates[point.date] != null) pairs.push([point.value,dates[point.date]]); });
+    if (pairs.length < 3) return OS.ui.empty('Three paired returns are needed for correlation.');
+    var mean = [0,1].map(function (i) { return pairs.reduce(function (s,p) { return s + p[i]; },0)/pairs.length; });
+    var sums = pairs.reduce(function (s,p) {
+      var x = p[0]-mean[0], y = p[1]-mean[1];
+      return [s[0]+x*x,s[1]+y*y,s[2]+x*y];
+    },[0,0,0]);
+    var r = sums[0] && sums[1] ? sums[2]/Math.sqrt(sums[0]*sums[1]) : null;
+    return heat('Return correlation · ' + pairs.length + ' paired periods',[{name:'Primary / Primary ' + fmt(sums[0] ? 1 : null),value:sums[0] ? 1 : null},
+      {name:'Primary / Comparison ' + fmt(r),value:r},{name:'Comparison / Primary ' + fmt(r),value:r},
+      {name:'Comparison / Comparison ' + fmt(sums[1] ? 1 : null),value:sums[1] ? 1 : null}],false,2);
+  }
+  function metrics(run, compared) {
+    var rows = Object.keys(metricLabels).map(function (key) { return { name:metricLabels[key], primary:fmt(run.metrics[key],percentage.test(key)),
+      compare:compared ? fmt(compared.metrics[key],percentage.test(key)) : '' }; });
+    return table('metrics',rows,[col('name','Metric'),col('primary',run.title + ' · ' + run.resultType)].concat(compared ? [col('compare',compared.title + ' · ' + compared.resultType)] : '')) +
+      '<p class="dim">Ratios use a zero risk-free rate. Annualization uses your declared frequency. Win and cost statistics use the trade ledger. Dashes mark unavailable values.</p>';
+  }
+  function charts(run, other) {
+    var c = run.charts, benchmarkPairs = c.returns.filter(function (r) { return r.benchmark != null; }).map(function (r) { return {date:r.date,value:r.benchmark}; });
+    return '<div class="rl-chart-grid">' + line('Equity · start = 1',[{label:run.title,points:c.equity}].concat(other ? [{label:other.title,points:other.charts.equity}] : []),false) +
+      line('Drawdown',[{label:run.title,points:c.drawdown}].concat(other ? [{label:other.title,points:other.charts.drawdown}] : []),true) +
+      line('Benchmark comparison',[{label:run.title,points:c.equity},{label:run.benchmark || 'Benchmark',points:c.benchmark}],false) +
+      histogram('Periodic return distribution',c.returns.map(function (p) { return p.value; }),true) +
+      heat('Monthly returns',c.monthly,true,4) + line('Rolling Sharpe',[{label:run.title,points:c.rollingSharpe}],false) +
+      histogram('Trade net P&L distribution',c.tradePnL,false) + heat('Regime returns',c.regimes,true,3) + sensitivity(c.sensitivity) +
+      (other || benchmarkPairs.length ? correlation(c.returns,other ? other.charts.returns : benchmarkPairs) : '') + '</div>';
+  }
+  function experiments(data,id,compareId) {
+    var intro = '<div class="os-row"><h2>Experiments</h2>' + button('Record experiment',action('record')) + '</div>';
+    if (!id) return intro + table('runs',data.experiments,[col('title','Experiment',function (v,r) { return link('experiments',r.id,v); }),
+      col('resultType','Result type',badge),col('projectId','Project',function (v) {
+        var p = data.projects.find(function (row) { return row.id === v; });
+        return link('projects',v,p && p.name);
+      }),col('date','Date',function (v,r) { return esc(v || OS.ui.when(r.created)); })],'Record a completed run to see metrics and integrity checks.');
+    return OS.ui.view(OS.load('research.experiment',{id:id}),function (r) {
+      var picker = '<div class="os-form"><label>Compare experiment<select onchange="location.hash=this.value">' +
+        ['<option value="' + href('experiments',r.id) + '">No comparison</option>'].concat(data.experiments.filter(function (row) { return row.id !== r.id; })
+          .map(function (row) { return '<option value="' + esc(href('experiments',r.id,row.id)) + '"' + (row.id === compareId ? ' selected' : '') + '>' +
+            esc(row.title + ' · ' + row.resultType) + '</option>'; })).join('') + '</select></label></div>';
+      var contents = function (other) { return section('Performance',metrics(r,other) + charts(r,other)); };
+      return '<div class="os-row"><h2>' + esc(r.title) + ' ' + badge(r.resultType) + '</h2><div class="os-row">' +
+        (r.supersededBy ? link('experiments',r.supersededBy,'View corrected version') : button('Record correction',action('record',r.projectId,r.id))) +
+        button('Ask research assistant',action('question',r.id,compareId || '')) + '</div></div>' +
+        '<p class="dim">' + esc(r.id) + (r.versionOf ? ' · ' + link('experiments',r.versionOf,'Original version') : '') + '</p>' + picker +
+        (compareId ? OS.ui.view(OS.load('research.experiment',{id:compareId}),contents) : contents(null)) +
+        section('Run record',details(r,Object.assign({},experimentFields,{date:'Run date',runtimeMs:'Runtime (ms)',randomSeed:'Random seed',verdict:'Verdict'})) +
+          ['parameters','artifacts','visualizations','reportedMetrics'].filter(function (key) { return r[key] != null; }).map(function (key) {
+            return '<details><summary>' + esc({parameters:'Parameters',artifacts:'Artifacts',visualizations:'Visualization references',reportedMetrics:'Externally reported metrics'}[key]) +
+              '</summary><pre class="os-pre">' + esc(JSON.stringify(r[key],null,2)) + '</pre></details>';
+          }).join('') + '<p><a href="' + href('integrity') + '">Open integrity reviews</a></p>');
+    });
+  }
+  function projects(data,id) {
+    if (!id) return '<div class="os-row"><h2>Projects</h2>' + button('Add project',action('edit','projects')) + '</div>' +
+      table('projects',data.projects,[col('name','Project',function (v,r) { return link('projects',r.id,v); }),col('status','Status',function (v) { return OS.ui.badge(v,'info'); }),
+        col('objective','Objective'),col('tags','Tags'),col('updated','Updated',function (v) { return esc(OS.ui.when(v)); })],'Add a research project to track its hypothesis, methodology and experiments.');
+    var r = data.projects.find(function (x) { return x.id === id; });
+    if (!r) return OS.ui.empty('Project not found.');
+    var runs = data.experiments.filter(function (x) { return x.projectId === r.id; });
+    return '<div class="os-row"><h2>' + esc(r.name) + ' ' + OS.ui.badge(r.status,'info') + '</h2><div class="os-row">' +
+      button('Edit project',action('edit','projects',r.id)) + button('Record experiment',action('record',r.id)) + '</div></div>' +
+      section('Research plan',details(r,projectFields)) + section('Experiments',table('project-runs',runs,[
+        col('title','Experiment',function (v,run) { return link('experiments',run.id,v); }),col('resultType','Result type',badge)],'This project has no completed runs.')) +
+      section('History',r.history.slice().reverse().map(function (h) {
+        return '<details><summary>' + esc(OS.ui.when(h.at) + ' · ' + Object.keys(h.changes).map(function (key) { return projectFields[key] || 'Status'; }).join(', ')) +
+          '</summary>' + details(h.changes,Object.assign({status:'Status'},projectFields)) + '</details>';
+      }).join('') || OS.ui.empty('History appears when the project is saved.'));
+  }
+  function records(data, kind, id, map, cols, title, label) {
+    if (!id) return '<div class="os-row"><h2>' + title + '</h2>' + button('Add ' + label,action('edit',kind)) + '</div>' +
+      table(kind,data[kind],[col('name','Name',function (v,r) { return link(kind,r.id,v); })].concat(cols),'Add a ' + label + ' to start tracking it.');
+    var r = data[kind].find(function (row) { return row.id === id; });
+    if (!r) return OS.ui.empty('Record not found.');
+    var dataset = kind === 'datasets', related = dataset ? data.experiments.filter(function (row) { return row.datasetId === r.id; }) : [];
+    var context = dataset ? related.map(function (row) { return '<p>' + link('experiments',row.id,row.title) + '</p>'; }).join('') :
+      [['Historical performance',r.historicalId],['Out-of-sample performance',r.outOfSampleId]].map(function (entry) {
+        var run = data.experiments.find(function (row) { return row.id === entry[1]; });
+        return run ? '<p>' + esc(entry[0]) + ' · ' + link('experiments',run.id,run.title) + ' ' + badge(run.resultType) + '</p>' : '';
+      }).join('');
+    if (!dataset && r.historicalId && r.outOfSampleId) context += '<p><a href="' + esc(href('experiments',r.historicalId,r.outOfSampleId)) +
+      '">Compare historical and out-of-sample results</a></p>';
+    if (dataset && r.examples != null) context += '<details><summary>Inline sample</summary><pre class="os-pre">' + esc(JSON.stringify(r.examples,null,2)) + '</pre></details>';
+    return '<div class="os-row"><h2>' + esc(r.name) + '</h2>' + (!dataset ? button('Edit strategy',action('edit',kind,r.id)) : '') + '</div>' +
+      section(dataset ? 'Dataset record' : 'Strategy rules',details(r,map)) + section(dataset ? 'Linked experiments' : 'Performance',context || OS.ui.empty('No experiments linked.'));
+  }
+  function integrity(data,id) {
+    var intro = '<div class="os-row"><h2>Integrity</h2></div><p class="dim">Warnings identify evidence to investigate. They need verification before a finding is confirmed.</p>';
+    if (!id) return intro + table('warnings',data.warnings,[col('issue','Issue',function (v,r) { return link('integrity',r.id,v); }),
+      col('status','Status',function (v) { return OS.ui.badge(v,v === 'open' ? 'warn' : 'info'); }),col('evidence','Evidence')],'Warnings appear when an experiment triggers an integrity check.') +
+      '<details><summary>Evidence keys accepted when posting a run</summary><p>lookAhead, survivorship, leakage, overfitting, multipleTesting, selectionBias, costs, sample, benchmark, split, sensitivity, annualization, conclusions</p><p>Rule inputs: latestFeatureDate, firstSignalDate, preprocessingFitEnd, trainEnd, testStart, universeBasis (point-in-time, current-members or unknown), variantsTested, multipleTestingAdjustment, selectedAfterReview, holdoutUsed, assumedCostBps and observedCostBps.</p></details>';
+    var r = data.warnings.find(function (warning) { return warning.id === id; });
+    if (!r) return OS.ui.empty('Warning not found.');
+    return '<div class="os-row"><h2>' + esc(r.issue) + ' ' + OS.ui.badge(r.status,'warn') + '</h2>' + button('Review warning',action('warning',r.id)) + '</div>' +
+      section('Verification',details(r,{evidence:'Evidence',procedure:'Validation procedure'}) + '<p>' + link('experiments',r.experimentId,'Open experiment') + '</p>') +
+      section('Review history',table('warning-history',r.history,[col('status','Status'),col('note','Evidence'),col('at','Recorded',function (v) { return esc(OS.ui.when(v)); })],'No review has been recorded.'));
+  }
+  function knowledge(data,id) {
+    var note = id ? OS.ui.view(OS.load('research.knowledge',{id:id}),function (r) {
+      return section(r.title,details(r,{kind:'Type',source:'Source',text:'Evidence',id:'Record ID'}));
+    }) : '';
+    var query = OS.state.rlQuery || '';
+    var hits = query ? OS.ui.view(OS.load('research.search',{q:query}),function (results) {
+      return results.length ? results.map(function (r) {
+        var c = r.citation;
+        return '<article class="rl-chart"><h3>' + link(c.kind,c.id,r.title) + '</h3><p class="rl-notes">' + esc(r.excerpt) +
+          '</p><span class="dim">' + esc(c.kind + ' · ' + c.id + ' · ' + c.field + (c.source ? ' · ' + c.source : '')) + '</span></article>';
+      }).join('') : OS.ui.empty('No saved evidence matches your search.');
+    }) : '';
+    return '<div class="os-row"><h2>Knowledge</h2>' + button('Add evidence',action('edit','knowledge')) + '</div>' +
+      OS.ui.form('rl-search',[{name:'q',label:'Search notes, experiments, papers, results and repositories',value:query}], 'Search','ResearchUI.search(event)') +
+      note + hits +
+      table('knowledge',data.knowledge,[col('title','Entry',function (v,r) { return link('knowledge',r.id,v); }),col('kind','Type'),col('source','Source')],'Save a note, paper, finding or repository reference.');
+  }
+  function render(sub,args) {
+    sub = Object.prototype.hasOwnProperty.call(tabs,sub) ? sub : 'projects';
+    var id = args[0] ? decodeURIComponent(args[0]) : '', compare = args[1] ? decodeURIComponent(args[1]) : '';
+    var nav = '<nav class="os-nav" aria-label="Research Lab">' + Object.keys(tabs).map(function (key) {
+      return '<a href="' + href(key) + '"' + (key === sub ? ' class="on" aria-current="page"' : '') + '>' + tabs[key] + '</a>';
+    }).join('') + '</nav>';
+    return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.workspace'),function (data) {
+      if (sub === 'projects') return projects(data,id);
+      if (sub === 'experiments') return experiments(data,id,compare);
+      if (sub === 'integrity') return integrity(data,id);
+      if (sub === 'knowledge') return knowledge(data,id);
+      if (sub === 'datasets') return records(data,sub,id,Object.assign({ format:'Format',rows:'Rows' },datasetFields),[col('version','Version'),col('format','Format'),col('source','Source')],'Datasets','dataset version');
+      return records(data,sub,id,strategyFields,[col('universe','Universe'),col('timeframe','Timeframe'),col('benchmark','Benchmark')],'Strategies','strategy');
+    }) + '</div>';
+  }
+  OS.register({ id:'research', name:'Research Lab', order:30, render:render });
+  OS.command({ id:'research.nav', title:'Open Research Lab', group:'Navigation', keywords:'backtest experiment quant', level:'read', run:function () { location.hash = href('projects'); } });
+  OS.command({ id:'research.find', title:'Search research evidence', group:'Search', keywords:'research paper strategy note', level:'read', run:function () { location.hash = href('knowledge'); } });
+  OS.command({ id:'research.add', title:'Add research project', group:'Actions', keywords:'hypothesis study', level:'internal', run:function () {
+    OS.call('research.workspace',{}).then(function (data) { OS.state['research.workspace{}'] = {data:data,at:Date.now()}; api.edit('projects'); });
+  } });
+  return api;
+})();
+</script>
+
+<style>
+  .dj-workspace, .dj-card { display:grid; gap:14px; min-width:0; }
+  .dj-workspace .os-nav a, .dj-workspace .os-btn, #dj-form .os-btn { min-height:44px; }
+  .dj-workspace .os-nav a, .dj-workspace a.os-btn { display:inline-flex; align-items:center; }
+  .dj-workspace :focus-visible, #dj-form :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+  .dj-spread { justify-content:space-between; }
+  .dj-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:12px; }
+  .dj-summary { display:grid; grid-template-columns:repeat(auto-fit,minmax(120px,1fr)); gap:8px; margin:0; }
+  .dj-summary div { background:var(--card2); border:1px solid var(--line); padding:9px 12px; border-radius:10px; }
+  .dj-summary dt { color:var(--muted); font-size:12px; }
+  .dj-summary dd { margin:4px 0 0; font:600 19px var(--mono); }
+  .dj-notes { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .dj-chart { width:100%; height:auto; color:var(--muted); }
+  .dj-chart text { fill:currentColor; font:11px var(--mono); }
+  .dj-sort { color:inherit; font:inherit; letter-spacing:inherit; text-transform:inherit; background:none; border:0; cursor:pointer; padding:0; }
+</style>
+<script>
+var DecisionUI = (function () {
+  var api = {};
+  var tabs = { journal:'Journal', analytics:'Analytics', coach:'AI coach' };
+  var categories = ['Academic','Career','Financial','Trading','Research','Business','Productivity','Personal'];
+  var importance = ['Low','Medium','High'], quality = ['Good','Poor'];
+  var fields = { title:'Decision title', context:'Context', problem:'Problem to solve', alternatives:'Alternatives considered',
+    chosenAlternative:'Chosen alternative', reasoning:'Reasoning', evidence:'Evidence available at the time', assumptions:'Assumptions',
+    expectedBenefits:'Expected benefits', risks:'Risks', opportunityCosts:'Opportunity costs', reversibility:'Reversibility', horizon:'Time horizon',
+    predictedOutcomes:'Predicted outcomes', goals:'Related goals', projects:'Related projects', framework:'Decision framework' };
+  var reviewFields = { actualOutcome:'Actual outcome', surprises:'Surprises', assumptionsRight:'Assumptions that held',
+    assumptionsWrong:'Assumptions that failed', unavailableInfo:'Information unavailable at the time', lessons:'Lessons',
+    processEvidence:'Evidence for the process rating', repeatedErrors:'Errors to watch for' };
+  function href(tab, id) { return '#/os/decisions/' + tab + (id ? '/' + encodeURIComponent(id) : ''); }
+  function link(id, title) { return '<a href="' + esc(href('journal',id)) + '">' + esc(title || id) + '</a>'; }
+  function btn(label, call) {
+    var expression = 'DecisionUI.' + call + '(' + Array.prototype.slice.call(arguments,2).map(function (x) { return JSON.stringify(x); }).join(',') + ')';
+    return '<button class="os-btn" type="button" onclick="' + esc(expression) + '">' + esc(label) + '</button>';
+  }
+  function col(key, label, fmt) { return {key:key,label:label,fmt:fmt}; }
+  function table(id, rows, cols, empty) { return OS.ui.table('dj-' + id,rows,cols,{empty:empty})
+      .replace('placeholder="Filter…"', 'placeholder="Filter…" aria-label="Filter table"')
+      .replace(/<th (onclick="[^"]+")>(.*?)<\/th>/g, '<th scope="col"><button class="dj-sort" type="button" $1>$2</button></th>'); }
+  function block(title, content) { return '<section class="card dj-card"><h3>' + esc(title) + '</h3>' + content + '</section>'; }
+  function detail(row, map) {
+    var values = {};
+    Object.keys(map).forEach(function (k) { if (row[k] != null && row[k] !== '') values[map[k]] = row[k]; });
+    return '<div class="dj-notes">' + OS.ui.kv(values) + '</div>';
+  }
+  function percent(value) { return value == null ? '—' : (value * 100).toFixed(1) + '%'; }
+  function num(value) { return value == null ? '—' : Number(value.toFixed(4)).toLocaleString(); }
+  function localDay(time) { return new Date(time).toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}); }
+  function field(name,label,type,value,required,help) {
+    return {name:name,label:label,type:type,value:value,required:required,help:help,step:type === 'number' ? 'any' : undefined};
+  }
+  function select(name,label,options,value) { return {name:name,label:label,type:'select',options:options,value:value}; }
+  function notes(map,row,short) {
+    return Object.keys(map).map(function (name) {
+      return field(name,map[name],short.indexOf(name) >= 0 ? 'text' : 'textarea',row[name],name === 'title' || name === 'actualOutcome',
+        name === 'assumptions' || name === 'repeatedErrors' ? 'Enter one item per line to track recurring entries.' : undefined);
+    });
+  }
+  function filters() { return OS.state.djFilters || {}; }
+  function snapshot() { return OS.load('decisions.workspace',{}).data; }
+  function get(id) {
+    var data = snapshot();
+    return data && data.decisions.find(function (row) { return row.id === id; });
+  }
+  function focusDialog() {
+    var modal = document.getElementById('os-modal');
+    if (modal) {
+      var active = modal.querySelector('#dj-form input, #dj-form textarea, #dj-form select') || modal.querySelector('button');
+      if (active) active.focus();
+    }
+  }
+  function modal(title, fields, label, submit, hint) {
+    api.submit = function (event) {
+      var form = event.currentTarget, button = form.querySelector('button[type=submit]'), err = form.querySelector('[role=alert]');
+      button.disabled = true;
+      err.textContent = '';
+      Promise.resolve().then(function () { return submit(OS.ui.read('dj-form')); }).catch(function (e) {
+        err.textContent = e.message || String(e);
+      }).finally(function () { button.disabled = false; });
+    };
+    OS.ui.modal(title,(hint ? '<p class="dim">' + esc(hint) + '</p>' : '') +
+      OS.ui.form('dj-form',fields,label,'DecisionUI.submit(event)'));
+    document.getElementById('dj-form').insertAdjacentHTML('beforeend','<div class="os-err" role="alert"></div>');
+    focusDialog();
+  }
+  function commit(fn, values, id) {
+    return OS.call('decisions.' + fn,values).then(function (row) {
+      OS.ui.close();
+      OS.invalidate('decisions.');
+      var url = href('journal',id === true ? row.id : id);
+      if (location.hash === url) OS.rerender();
+      else location.hash = url;
+    });
+  }
+  api.edit = function (id) {
+    var row = id ? get(id) : {};
+    if (!row || row.locked) return;
+    var form = notes(fields,row,['title','reversibility','horizon','framework']);
+    form.splice(1,0,select('category','Category',categories,row.category || 'Personal'),select('importance','Importance',importance,row.importance || 'Medium'),
+      field('date','Decision date','date',row.date),field('reviewDate','Review date','date',row.reviewDate),
+      field('confidence','Confidence (0–1)','number',row.confidence));
+    form.push(field('biasEvidence','Bias hypotheses and evidence (JSON)','textarea',row.biasEvidence ? JSON.stringify(row.biasEvidence,null,2) : '',false,
+      'Optional. Use a hypothesis name as the key and cite the observed evidence in its value.'));
+    modal(id ? 'Edit decision draft' : 'New decision',form,'Save draft',function (values) {
+      if (id) { values.id = row.id; values.rev = row.rev; }
+      if (values.biasEvidence) {
+        try { values.biasEvidence = JSON.parse(values.biasEvidence); } catch (e) { throw new Error('Bias evidence must contain valid JSON.'); }
+      } else values.biasEvidence = {};
+      return commit('saveDecision',values,true);
+    });
+  };
+  api.finalize = function (id) {
+    var row = get(id);
+    if (!row) return;
+    modal('Finalize decision',[],'Finalize decision',function () {
+      return commit('finalize',{id:id,rev:row.rev},id);
+    },'Finalizing locks the original reasoning and scores. Record what happened later in a separate outcome review.');
+  };
+  api.review = function (id) {
+    var row = get(id);
+    if (!row) return;
+    var form = notes(reviewFields,{},[]);
+    form.splice(1,0,field('reviewDate','Review date','date'),select('expectedOccurred','Did the expected outcome occur?',['Yes','No','Partially','Unknown'],'Unknown'),
+      select('decisionQuality','Decision quality',[''].concat(quality),''),select('outcomeQuality','Outcome quality',[''].concat(quality),''),
+      select('sameDecisionAgain','Would you make the same decision again?',['Yes','No','Unsure'],'Unsure'));
+    modal('Record outcome review',form,'Record review',function (values) {
+      values.decisionId = id;
+      return commit('recordReview',values,id);
+    },'Rate the process using information available at the time. Rate the actual outcome separately.');
+  };
+  api.forecast = function (id) {
+    modal('Record forecast',[field('event','Forecast event','text','',true),field('probability','Probability (0–1)','number',null,true),
+      field('resolutionDate','Resolution date','date','',true),field('criteria','Resolution criteria','textarea','',true),
+      field('evidence','Current evidence','textarea')],'Record forecast',function (values) {
+      values.decisionId = id;
+      return commit('recordForecast',values,id);
+    },'The original probability and criteria are locked when you record the forecast.');
+  };
+  api.resolve = function (decisionId,id) {
+    modal('Resolve forecast',[select('outcome','Did the forecast event happen?',[{value:'',label:'Select outcome'},{value:'yes',label:'Yes'},{value:'no',label:'No'}],''),
+      field('evidence','Resolution evidence','textarea','',true)],'Record resolution',function (values) {
+        if (!values.outcome) throw new Error('Select the outcome.');
+        return commit('resolveForecast',{id:id,outcome:values.outcome === 'yes',evidence:values.evidence},decisionId);
+      },'Use the original resolution criteria. The recorded outcome is permanent.');
+  };
+  api.matrix = function (id) {
+    var row = get(id);
+    if (!row || row.locked) return;
+    var current = row.matrix || {criteria:[{name:'',weight:1}],alternatives:[{name:'',scores:[{score:null,confidence:null}]},{name:'',scores:[{score:null,confidence:null}]}]};
+    function read(values) {
+      return {criteria:current.criteria.map(function (_,i) { return {name:values['criterion'+i],weight:values['weight'+i]}; }),
+        alternatives:current.alternatives.map(function (_,i) {
+          return {name:values['alternative'+i],scores:current.criteria.map(function (_,j) {
+            return {score:values['score'+i+'_'+j],confidence:values['certainty'+i+'_'+j]};
+          })};
+        })};
+    }
+    function redraw() {
+      var form = [];
+      current.criteria.forEach(function (c,i) {
+        form.push(field('criterion'+i,'Criterion ' + (i+1),'text',c.name,true),field('weight'+i,'Weight for criterion ' + (i+1),'number',c.weight,true));
+      });
+      current.alternatives.forEach(function (a,i) {
+        form.push(field('alternative'+i,'Alternative ' + (i+1),'text',a.name,true));
+        current.criteria.forEach(function (c,j) {
+          var label = (a.name || 'Alternative ' + (i+1)) + ' · ' + (c.name || 'Criterion ' + (j+1));
+          form.push(field('score'+i+'_'+j,'Score · '+label+' (0–10)','number',a.scores[j].score,true),
+            field('certainty'+i+'_'+j,'Confidence · '+label+' (0–1)','number',a.scores[j].confidence,true));
+        });
+      });
+      modal('Edit decision matrix',form,'Save matrix',function (values) {
+        return commit('saveDecision',{id:id,rev:row.rev,matrix:read(values)},id);
+      },'Scores are subjective. Confidence affects the score sensitivity range. Weights determine the ranking.');
+      var controls = '<div class="os-row">';
+      if (current.criteria.length < 12) controls += btn('Add criterion','reshape','addCriterion');
+      if (current.alternatives.length < 12) controls += btn('Add alternative','reshape','addAlternative');
+      if (current.criteria.length > 1) controls += btn('Remove last criterion','reshape','dropCriterion');
+      if (current.alternatives.length > 2) controls += btn('Remove last alternative','reshape','dropAlternative');
+      if (row.matrix) controls += btn('Clear matrix','reshape','clear');
+      document.getElementById('dj-form').insertAdjacentHTML('afterbegin',controls + '</div>');
+    }
+    api.reshape = function (change) {
+      if (change === 'clear') {
+        modal('Clear decision matrix',[],'Clear matrix',function () { return commit('saveDecision',{id:id,rev:row.rev,matrix:null},id); });
+        return;
+      }
+      current = read(OS.ui.read('dj-form'));
+      if (change === 'addCriterion') {
+        current.criteria.push({name:'',weight:1});
+        current.alternatives.forEach(function (row) { row.scores.push({score:null,confidence:null}); });
+      } else if (change === 'addAlternative') {
+        current.alternatives.push({name:'',scores:current.criteria.map(function () { return {score:null,confidence:null}; })});
+      } else if (change === 'dropCriterion') {
+        current.criteria.pop();
+        current.alternatives.forEach(function (row) { row.scores.pop(); });
+      } else if (change === 'dropAlternative') current.alternatives.pop();
+      redraw();
+    };
+    redraw();
+  };
+  api.ask = function (id) {
+    var coach = !id;
+    modal(coach ? 'Ask the AI coach' : 'Analyze decision',[field('question','Question','textarea','',coach)],
+      coach ? 'Ask coach' : 'Analyze',function (values) {
+        var input = coach ? {question:values.question,filters:filters()} : {id:id,question:values.question};
+        return OS.call(coach ? 'decisions.coach' : 'decisions.analyze',input).then(function (result) {
+          OS.ui.modal(coach ? 'Coaching response' : 'Decision analysis','<p class="dj-notes" role="status">' +
+            esc(result.setup || result.error || result.text || 'No response received.') + '</p>');
+          focusDialog();
+        });
+      },coach ? 'The coach uses stored decisions, reviews and forecast history within your analytics filters.' :
+        'Review alternatives, assumptions, downsides and counterarguments against the evidence in the saved decision.');
+  };
+  api.filter = function () {
+    OS.state.djFilters = OS.ui.read('dj-filters');
+    if (document.activeElement) document.activeElement.blur();
+    OS.rerender();
+  };
+  api.reset = function () { delete OS.state.djFilters; OS.rerender(); };
+  api.sensitivity = function () {
+    OS.state.djPerturbation = OS.ui.read('dj-perturbation').value;
+    if (document.activeElement) document.activeElement.blur();
+    OS.rerender();
+  };
+  function matrixContent(row) {
+    var edit = row.locked ? '' : btn(row.matrix ? 'Edit matrix' : 'Add matrix','matrix',row.id);
+    if (!row.matrix) return edit + OS.ui.empty('Add criteria and score each alternative to compare trade-offs.');
+    var criteria = row.matrix.criteria;
+    var scores = row.matrix.alternatives.map(function (entry) {
+      var r = {name:entry.name};
+      entry.scores.forEach(function (s,i) { r['s'+i] = num(s.score) + ' (' + percent(s.confidence) + ' confidence)'; });
+      return r;
+    });
+    var value = OS.state.djPerturbation == null ? 20 : OS.state.djPerturbation;
+    var result = OS.ui.view(OS.load('decisions.matrix',{id:row.id,perturbation:value/100}),function (matrix) {
+      var weights = matrix.weightSensitivity, sensitivity = matrix.scoreSensitivity;
+      return '<h4>Weighted ranking</h4>' + table('matrix-ranking',matrix.ranking,[col('name','Alternative'),col('score','Weighted score',function (x) { return esc(num(x)); }),
+        col('confidence','Weighted confidence',function (x) { return esc(percent(x)); })]) +
+        '<h4>Ranking under weight changes</h4>' +
+        table('weight-test',weights,[col('criterion','Criterion'),col('weight','Test weight',function (x) { return esc(num(x)); }),
+          col('changed','Ranking changed',function (x) { return x ? OS.ui.badge('Yes','warn') : 'No'; }),
+          col('ranking','Ranking',function (x) { return esc(x.join(' / ')); })],'Weights produced no valid perturbations.') +
+        '<h4>Ranking under confidence-adjusted score changes</h4>' +
+        table('score-test',sensitivity,[col('alternative','Alternative'),col('criterion','Criterion'),col('score','Test score',function (x) { return esc(num(x)); }),
+          col('changed','Ranking changed',function (x) { return x ? OS.ui.badge('Yes','warn') : 'No'; }),
+          col('ranking','Ranking',function (x) { return esc(x.join(' / ')); })],'No score changes at this range and confidence.');
+    });
+    return edit + '<p class="dim">Scores are subjective. Sensitivity varies one input at a time. A lower confidence widens the range tested for that score.</p>' +
+      table('matrix-inputs',scores,[col('name','Alternative')].concat(criteria.map(function (c,i) { return col('s'+i,c.name+' (weight '+c.weight+')'); }))) +
+      OS.ui.form('dj-perturbation',[field('value','Sensitivity range (0–100%)','number',value,true)],'Recalculate','DecisionUI.sensitivity(event)') + result;
+  }
+  function forecastContent(rows, decisionId) {
+    return btn('Record forecast','forecast',decisionId) + (rows.length ? rows.map(function (r) {
+      var attached = Object.assign({},r,{probability:percent(r.probability)});
+      var resolution = r.resolution;
+      return '<details><summary>' + esc(r.event + ' · ' + attached.probability + ' · ' + (resolution ? 'Resolved' : 'Open')) + '</summary>' +
+        detail(attached,{id:'Forecast ID',probability:'Original probability',resolutionDate:'Scheduled resolution',criteria:'Criteria',evidence:'Initial evidence'}) +
+        (resolution ? detail({outcome:resolution.outcome ? 'Occurred' : 'Did not occur',evidence:resolution.evidence,brier:num(resolution.brier),date:localDay(resolution.created)},
+          {outcome:'Outcome',evidence:'Resolution evidence',brier:'Brier score',date:'Recorded'}) : btn('Resolve forecast','resolve',decisionId,r.id)) + '</details>';
+    }).join('') : OS.ui.empty('Record an event, probability and resolution criteria to track forecasting accuracy.'));
+  }
+  function journal(data,id) {
+    if (!id) return '<div class="os-row dj-spread"><h2>Decision journal</h2>' + btn('New decision','edit') + '</div>' +
+      table('journal',data.decisions,[col('title','Decision',function (value,row) { return link(row.id,value); }),col('category','Category'),col('date','Decision date'),
+        col('importance','Importance'),col('reviewDate','Review date'),col('locked','Status',function (v) { return OS.ui.badge(v ? 'Finalized' : 'Draft',v ? 'ok' : 'info'); })],
+      'Record the reasoning and evidence behind a decision while it is still fresh.');
+    var row = data.decisions.find(function (r) { return r.id === id; });
+    if (!row) return OS.ui.empty('Decision not found.');
+    var reviews = data.reviews.filter(function (r) { return r.decisionId === id; }), forecasts = data.forecasts.filter(function (r) { return r.decisionId === id; });
+    var decisions = Object.assign({},row,{confidence:percent(row.confidence)});
+    var actions = row.locked ? btn('Record outcome review','review',id) :
+      btn('Edit draft','edit',id) + btn('Analyze draft','ask',id) + btn('Finalize decision','finalize',id);
+    return '<div class="os-row dj-spread"><h2>' + esc(row.title) + '</h2><div class="os-row">' + actions + '</div></div>' +
+      '<div class="os-row">' + OS.ui.badge(row.locked ? 'Finalized' : 'Draft',row.locked ? 'ok' : 'info') + ' ' + esc(row.category) +
+      (row.locked && row.reviewDate && !reviews.length && row.reviewDate <= data.today ? OS.ui.badge('Review due','warn') : '') + '</div>' +
+      block('Original decision',detail(decisions,Object.assign({id:'Record ID',date:'Decision date',reviewDate:'Review date',importance:'Importance',confidence:'Confidence'},fields))) +
+      block('Weighted decision matrix',matrixContent(row)) + block('Forecasts',forecastContent(forecasts,id)) +
+      block('Outcome reviews',reviews.length ? reviews.map(function (r) {
+        return '<details><summary>' + esc(r.reviewDate + ' · Decision ' + r.decisionQuality + ' · Outcome ' + r.outcomeQuality) + '</summary>' +
+          detail(r,Object.assign({id:'Review ID',expectedOccurred:'Expected outcome occurred',decisionQuality:'Decision quality',outcomeQuality:'Outcome quality',
+            sameDecisionAgain:'Same choice again'},reviewFields)) + '</details>';
+      }).join('') : OS.ui.empty(row.locked ? 'Record an outcome review when evidence is available.' : 'Finalize the decision to record an outcome review.'));
+  }
+  function stat(label,value) { return '<div><dt>' + esc(label) + '</dt><dd>' + esc(value) + '</dd></div>'; }
+  function decisionLinks(ids,data) {
+    return ids.map(function (id) {
+      var row = data.decisions.find(function (r) { return r.id === id; });
+      return link(id,row && row.title);
+    }).join(', ');
+  }
+  function calibrationChart(data) {
+    var values = data.filter(function (r) { return r.count; });
+    if (!values.length) return OS.ui.empty('Resolve a forecast to see calibration and its 95% Wilson interval.');
+    function x(v) { return 48 + v * 280; }
+    function y(v) { return 153 - v * 130; }
+    var points = values.map(function (r) {
+      var cx = x(r.meanProbability);
+      return '<g><title>' + esc('Predicted ' + percent(r.meanProbability) + ', observed ' + percent(r.observed) + ', 95% interval ' +
+        percent(r.low) + ' to ' + percent(r.high) + ', n=' + r.count) + '</title><line x1="' + cx + '" x2="' + cx + '" y1="' + y(r.low) +
+        '" y2="' + y(r.high) + '" stroke="var(--blue)" stroke-width="2"/><circle cx="' + cx + '" cy="' + y(r.observed) + '" r="4" fill="var(--blue)"/></g>';
+    }).join('');
+    return '<svg class="dj-chart" viewBox="0 0 360 192" role="img" aria-label="Observed versus forecast probability with 95% Wilson intervals">' +
+      '<path d="M48 23V153H328M48 153L328 23" fill="none" stroke="var(--muted)" stroke-dasharray="4 2"/>' + points +
+      '<text x="48" y="171">0%</text><text x="302" y="171">100%</text><text x="8" y="27">100%</text>' +
+      '<text x="171" y="186" text-anchor="middle">Forecast probability</text><text x="48" y="14">Observed frequency</text></svg>';
+  }
+  function historyChart(data) {
+    if (!data.length) return OS.ui.empty('Resolve a forecast to add a Brier score.');
+    var first = data[0].at, last = data[data.length-1].at, path = [];
+    var points = data.map(function (row,i) {
+      var x = first === last ? 30 + 290 * (i / Math.max(1,data.length - 1)) : 30 + (row.at-first)*290/(last-first);
+      var y = 126 - row.brier * 102;
+      path.push((i ? 'L' : 'M') + x + ' ' + y);
+      return '<circle cx="' + x + '" cy="' + y + '" r="4" fill="var(--blue)"><title>' +
+        esc(localDay(row.at) + ' · ' + row.forecastId + ' · ' + num(row.brier)) + '</title></circle>';
+    });
+    return '<svg class="dj-chart" viewBox="0 0 360 156" role="img" aria-label="Brier scores by forecast resolution date">' +
+      '<path d="M30 24V126H320" fill="none" stroke="var(--line)"/><text x="14" y="27">1</text><text x="14" y="129">0</text><path d="' +
+      path.join(' ') + '" fill="none" stroke="var(--blue)"/>' + points.join('') + '<text x="30" y="146">' + esc(localDay(first)) +
+      '</text><text x="320" y="146" text-anchor="end">' + esc(first === last ? '' : localDay(last)) + '</text></svg>';
+  }
+  function quadrants(data,all) {
+    var quadrants = data.quadrants;
+    return '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th scope="col">Process</th><th scope="col">Good outcome</th><th scope="col">Poor outcome</th></tr></thead><tbody>' +
+      quality.map(function (process) {
+        return '<tr><th scope="row">' + process + ' process</th>' + quality.map(function (outcome) {
+          var cell = quadrants.find(function (r) { return r.decisionQuality === process && r.outcomeQuality === outcome; });
+          return '<td>' + cell.count + (cell.count ? '<br>' + decisionLinks(cell.decisionIds,all) : '') + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div>';
+  }
+  function filterForm() {
+    var f = filters();
+    return OS.ui.form('dj-filters',[field('from','Decision date from','date',f.from),field('to','Decision date through','date',f.to),
+      select('category','Category',[{value:'',label:'All categories'}].concat(categories),f.category || ''),
+      select('importance','Importance',[{value:'',label:'All levels'}].concat(importance),f.importance || ''),
+      select('outcome','Outcome',[{value:'',label:'All outcomes'},'Good','Poor','Pending review'],f.outcome || ''),
+      field('goal','Goal contains','text',f.goal)],'Apply filters','DecisionUI.filter()') + btn('Clear filters','reset');
+  }
+  function analytics(data) {
+    var a = data.analytics;
+    var breakdown = [col('name','Group'),col('total','Decisions'),col('reviewed','Reviewed'),col('good','Good outcomes')];
+    var citations = function (ids) { return decisionLinks(ids,data); };
+    var repeated = [col('name','Entry'),col('count','Decisions'),col('decisionIds','Evidence',citations)];
+    return '<dl class="dj-summary">' + stat('Decisions',a.total) + stat('Pending reviews',a.pendingReviews) + stat('Reviews due',a.overdueReviews) +
+      stat('Resolved forecasts',a.resolvedForecasts) + stat('Mean Brier score',num(a.brier)) + '</dl>' +
+      '<div class="dj-columns">' + block('Forecast calibration',calibrationChart(a.calibration) +
+        (a.resolvedForecasts ? table('calibration',a.calibration.map(function (x) {
+          return Object.assign({},x,{range:percent(x.from)+'–'+percent(x.to),interval:x.count ? percent(x.low)+'–'+percent(x.high) : '—'});
+        }),[col('range','Bin'),col('count','n'),col('meanProbability','Predicted',function (v) { return esc(percent(v)); }),
+          col('observed','Observed',function (v) { return esc(percent(v)); }),col('interval','95% Wilson'),col('decisionIds','Evidence',citations)]) : '')) +
+      block('Brier score history',historyChart(a.brierHistory) + (a.brierHistory.length ? table('brier',a.brierHistory,[
+        col('at','Date',function (v) { return esc(localDay(v)); }),col('forecastId','Forecast'),col('brier','Brier',function (v) { return esc(num(v)); }),
+        col('decisionId','Decision',function (v) { return citations([v]); })]) : '')) + '</div>' +
+      block('Decision quality and outcome quality',quadrants(a,data)) +
+      block('Bias hypotheses','<p class="dim">Use the cited evidence to investigate each hypothesis. Small samples and retrospective entries limit what these patterns can establish.</p>' +
+        table('biases',a.biasHypotheses,[col('label','Hypothesis'),col('evidence','Observed pattern'),col('decisionIds','Decisions',citations)],
+          'No recorded decisions currently meet a bias rule or contain a logged hypothesis.')) +
+      '<div class="dj-columns">' + block('Outcomes by category',table('category',a.byCategory,breakdown)) +
+      block('Reversibility',table('reversible',a.reversibility,breakdown)) + block('Decision frameworks',table('framework',a.frameworks,breakdown)) +
+      block('Recurring assumptions',table('assumptions',a.assumptions,repeated)) + block('Repeated errors',table('errors',a.repeatedErrors,repeated)) +
+      block('Confidence and reviewed outcomes',table('confidence',a.confidence,[col('decisionId','Decision',function (v) { return citations([v]); }),
+        col('confidence','Confidence',function (v) { return esc(percent(v)); }),col('outcomeQuality','Outcome quality'),col('expectedOccurred','Expected outcome occurred')])) + '</div>';
+  }
+  function render(sub, args) {
+    sub = Object.prototype.hasOwnProperty.call(tabs,sub) ? sub : 'journal';
+    var nav = '<nav class="os-nav" aria-label="Decision Journal">' + Object.keys(tabs).map(function (tab) {
+      return '<a href="' + href(tab) + '"' + (sub === tab ? ' class="on" aria-current="page"' : '') + '>' + tabs[tab] + '</a>';
+    }).join('') + '</nav>';
+    var body = sub === 'analytics' ? '<h2>Decision analytics</h2><details><summary>Filter records</summary>' + filterForm() + '</details>' +
+      OS.ui.view(OS.load('decisions.workspace',filters()),analytics) : sub === 'coach' ?
+      block('AI coach','<p>Ask about patterns, assumptions or lessons in your decisions.</p>' + btn('Ask the AI coach','ask')) :
+      OS.ui.view(OS.load('decisions.workspace',{}),function (data) { return journal(data,args[0] ? decodeURIComponent(args[0]) : ''); });
+    return '<div class="dj-workspace">' + nav + body + '</div>';
+  }
+  OS.register({id:'decisions',name:'Decision Journal',order:70,render:render});
+  OS.command({id:'decisions.nav',title:'Open Decision Journal',group:'Navigation',keywords:'journal outcome review forecast',level:'read',run:function () { location.hash = href('journal'); }});
+  OS.command({id:'decisions.add',title:'Record a decision',group:'Actions',keywords:'journal choice',level:'internal',run:function () { api.edit(); }});
+  OS.command({id:'decisions.coach',title:'Ask the decision coach',group:'AI',keywords:'bias judgment',level:'internal',run:function () { api.ask(); }});
+  return api;
+})();
 </script>
 
 <style>
