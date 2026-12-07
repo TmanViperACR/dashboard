@@ -2653,10 +2653,28 @@ var DecisionUI = (function () {
   api.forecast = function (id) {
     modal('Record forecast',[field('event','Forecast event','text','',true),field('probability','Probability (0–1)','number',null,true),
       field('resolutionDate','Resolution date','date','',true),field('criteria','Resolution criteria','textarea','',true),
-      field('evidence','Current evidence','textarea'),field('retrospective','Historical backfill','checkbox',false)],'Record forecast',function (values) {
+      field('evidence','Current evidence','textarea'),field('marketTicker','Kalshi Yes market ticker','text','',false,
+        'Optional. Use a market whose Yes settlement matches your criteria. Saving snapshots its quoted midpoint as a separate benchmark.'),field('retrospective','Historical backfill','checkbox',false)],'Record forecast',function (values) {
       values.decisionId = id;
       return commit('recordForecast',values,id);
     },'The original probability and criteria are locked when you record the forecast.');
+    var form = document.getElementById('dj-form'), quote = document.createElement('div');
+    quote.className = 'os-row';
+    quote.innerHTML = '<button class="os-btn" type="button">Preview market quote</button><span role="status"></span>';
+    form.querySelector('button[type=submit]').insertAdjacentElement('beforebegin',quote);
+    var button = quote.querySelector('button'), status = quote.querySelector('[role=status]');
+    button.onclick = function () {
+      var ticker = OS.ui.read('dj-form').marketTicker;
+      if (!ticker) { status.textContent = 'Enter a market ticker.'; return; }
+      button.disabled = true;
+      status.textContent = 'Loading quote…';
+      OS.call('decisions.marketBaseRate',{ marketTicker:ticker }).then(function (rate) {
+        status.textContent = rate.ticker + ' · ' + rate.title + ' · Yes midpoint ' + percent(rate.probability) +
+          ' (bid ' + percent(rate.bid) + ', ask ' + percent(rate.ask) + '). ' + rate.rules;
+      }).catch(function (err) {
+        status.textContent = err.message || String(err);
+      }).finally(function () { button.disabled = false; });
+    };
   };
   api.resolve = function (decisionId,id) {
     modal('Resolve forecast',[select('outcome','Did the forecast event happen?',[{value:'',label:'Select outcome'},{value:'yes',label:'Yes'},{value:'no',label:'No'}],''),
@@ -2777,6 +2795,11 @@ var DecisionUI = (function () {
       var resolution = r.resolution;
       return '<details><summary>' + esc(r.event + ' · ' + attached.probability + ' · ' + (resolution ? 'Resolved' : 'Open') + (r.retrospective ? ' · Retrospective' : '')) + '</summary>' +
         detail(attached,{id:'Forecast ID',probability:'Original probability',resolutionDate:'Scheduled resolution',criteria:'Criteria',evidence:'Initial evidence'}) +
+        (r.marketBaseRate ? '<p>Kalshi Yes midpoint ' + esc(percent(r.marketBaseRate.probability)) + ' (bid ' + esc(percent(r.marketBaseRate.bid)) +
+          ', ask ' + esc(percent(r.marketBaseRate.ask)) + ') · ' + esc(localDay(r.marketBaseRate.observedAt) + ', ' + new Date(r.marketBaseRate.observedAt).toLocaleTimeString('en-US',
+            {timeZone:'America/Chicago',hour:'numeric',minute:'2-digit',timeZoneName:'short'})) +
+          ' · <a target="_blank" rel="noopener noreferrer" href="https://external-api.kalshi.com/trade-api/v2/markets/' +
+          encodeURIComponent(r.marketBaseRate.ticker) + '">' + esc(r.marketBaseRate.ticker + ' · ' + r.marketBaseRate.title) + '</a></p>' : '') +
         (resolution ? detail({outcome:resolution.outcome ? 'Occurred' : 'Did not occur',evidence:resolution.evidence,brier:num(resolution.brier),date:localDay(resolution.created)},
           {outcome:'Outcome',evidence:'Resolution evidence',brier:'Brier score',date:'Recorded'}) : btn('Resolve forecast','resolve',decisionId,r.id)) + '</details>';
     }).join('') : OS.ui.empty('Record an event, probability and resolution criteria to track forecasting accuracy.'));
