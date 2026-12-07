@@ -892,6 +892,22 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       (a.manual ? '<option value="auto">Back to automatic (' + STAGES[a.auto][1] + ')</option>' : '');
     return '<select class="stage-sel" aria-label="Stage for ' + esc(a.title) + '" data-id="' + esc(a.id) + '" onchange="moveApp(this)">' + opts + '</select>';
   }
+  var OUT_ST = { 'no reply': ['gray', 'No reply'], replied: ['green', 'Replied'], meeting: ['cyan', 'Call / meeting'], accepted: ['green', 'Accepted'],
+                 declined: ['red', 'Declined'], bounced: ['red', 'Bounced'] };
+  function moveOut(el) {
+    var email = el.getAttribute('data-email'), status = el.value === 'auto' ? '' : el.value;
+    var sec = DATA.sections.filter(function (s) { return s.kind === 'internships'; })[0];
+    var o = sec && (sec.outreach || []).filter(function (x) { return x.email === email; })[0];
+    el.disabled = true;
+    var done = function () {
+      if (o) { o.manual = !!status; o.status = status || o.auto; }
+      if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(route); else route();
+    };
+    var fail = function (err) { el.disabled = false; el.insertAdjacentHTML('afterend', '<div class="err">Could not save the status: ' + esc(err && err.message || err) + '</div>'); };
+    if (window.google && google.script && google.script.run) return google.script.run.withSuccessHandler(done).withFailureHandler(fail).setOutreachStatus(key, email, status);
+    fetch(EXEC_URL, { method: 'POST', body: JSON.stringify({ key: key, action: 'outstatus', email: email, status: status }) })
+      .then(function (r) { return r.json(); }).then(function (j) { if (j.ok) done(); else fail(new Error(j.error)); }).catch(fail);
+  }
   function moveApp(el) {
     var id = el.getAttribute('data-id'), stage = el.value === 'auto' ? '' : el.value;
     var sec = DATA.sections.filter(function (s) { return s.kind === 'internships'; })[0];
@@ -924,22 +940,27 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     };
     var upcoming = s.deadlines.map(function (x) { return { title: x.title.replace(/^internships?\s*[—–-]\s*/i, ''), sub: x.sub, right: x.right }; });
     // cold emails you sent: replied first, then waiting (days since sent), then bounced
-    var out = s.outreach || [], replied = out.filter(function (o) { return o.status === 'replied'; });
-    var order = { replied: 0, 'no reply': 1, bounced: 2 };
-    var outRows = out.slice().sort(function (a, b) { return (order[a.status] - order[b.status]) || ((b.replied || b.sent) - (a.replied || a.sent)); }).map(function (o) {
-      var days = o.sent ? Math.max(0, Math.round((Date.now() - o.sent) / 86400000)) : null;
-      return { title: o.org + ' · ' + o.person, sub: o.subject + (o.kind === 'professor' ? ' (professor)' : '') +
-                 (o.followups ? ', ' + o.followups + ' follow-up' + (o.followups > 1 ? 's' : '') : ''),
-               right: o.status === 'replied' ? 'replied ' + short(o.replied) : o.status === 'bounced' ? 'bounced' : 'no reply' + (days != null ? ', ' + days + ' d' : ''),
-               tone: o.status === 'replied' ? 'ok' : o.status === 'bounced' ? 'bad' : '' };
-    });
+    var out = s.outreach || [], replied = out.filter(function (o) { return /^(replied|meeting|accepted)$/.test(o.status); });
+    var order = { accepted: 0, meeting: 1, replied: 2, 'no reply': 3, declined: 4, bounced: 5 };
+    // each cold email as a card with a status picker (saved to the Sheet; kept through Gmail rebuilds)
+    var outCards = out.slice().sort(function (a, b) { return ((order[a.status] || 0) - (order[b.status] || 0)) || ((b.replied || b.sent) - (a.replied || a.sent)); }).map(function (o) {
+      var days = o.sent ? Math.max(0, Math.round((Date.now() - o.sent) / 86400000)) : null, st = OUT_ST[o.status] || OUT_ST['no reply'];
+      var info = o.status === 'no reply' && days != null ? 'waiting ' + days + ' d' : o.replied ? 'replied ' + short(o.replied) : '';
+      var opts = Object.keys(OUT_ST).map(function (k) { return '<option value="' + k + '"' + (k === o.status ? ' selected' : '') + '>' + OUT_ST[k][1] + '</option>'; }).join('') +
+        (o.manual ? '<option value="auto">Back to automatic (' + (OUT_ST[o.auto] || OUT_ST['no reply'])[1] + ')</option>' : '');
+      return '<div class="ev2" style="--c:' + cvar(st[0]) + '"><div class="d">' + esc(o.sent ? short(o.sent) : '') + '</div><div class="split"><div><div class="t">' +
+        esc(o.org + ' · ' + o.person) + '</div><div class="s">' + esc(o.subject + (o.kind === 'professor' ? ' (professor)' : '') +
+        (o.followups ? ', ' + o.followups + ' follow-up' + (o.followups > 1 ? 's' : '') : '') + (info ? ', ' + info : '')) + '</div>' +
+        (o.manual ? '<div class="s">Status set by you</div>' : '') + '</div><select class="stage-sel" aria-label="Status for ' + esc(o.org) +
+        '" data-email="' + esc(o.email) + '" onchange="moveOut(this)">' + opts + '</select></div></div>';
+    }).join('');
     var pages = {
       applied: ['Internships applied to', 'blue', appList(apps)],
       upcoming: ['Upcoming deadlines & events', 'orange', evCards(upcoming, 'Nothing on the calendar in the next 14 days.', 'orange', true)],
       interview: ['Interviewing', 'amber', appList(stage('interview'))],
       offer: ['Accepted', 'green', appList(stage('offer'))],
       rejected: ['Rejections', 'red', appList(stage('rejected'))],
-      outreach: ['Cold emails', 'violet', rows(outRows, 'No cold emails found in Sent in the last 12 months.')],
+      outreach: ['Cold emails', 'violet', outCards || empty('No cold emails found in Sent in the last 12 months.')],
       programs: ['Open programs (' + p.open + ')', 'cyan', p.error ? empty(p.error) : rows(p.list, 'Nothing open right now.')]
     };
     if (pages[sub]) return pageHead(pages[sub][0], 'Home / Internships /', '#/internships') + '<div class="card" style="--c:' + cvar(pages[sub][1]) + '">' + pages[sub][2] + '</div>';
