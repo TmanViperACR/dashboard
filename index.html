@@ -745,12 +745,12 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       var list = groups[g], r0 = list[0];
       return '<div><h4>' + esc(r0.etf + ' calls · expire ' + kWhen(r0.date)) + (r0.rough ? ' · rough' : '') + '</h4>' + rows(list.map(function (r) {
         return { title: '$' + r.strike + ' strike', sub: 'Kalshi ' + r.kalshi + '% vs options ' + r.options + '% · ' + r.index.replace('Nasdaq-100', 'NDX').replace('S&P 500', 'SPX') + ' above ' + kNum(r.level),
-                 right: (r.edge > 0 ? '+' : '') + r.edge, tone: r.stale || r0.rough ? '' : r.edge >= 5 ? 'ok' : r.edge <= -5 ? 'bad' : '' };
+                 right: (r.edge > 0 ? '+' : '') + r.edge, tone: '' }; // not colored: the backtest found no edge (see note)
       })) + '</div>';
     }).join('');
     return '<h4 style="margin-top:18px">Kalshi vs option prices: chance of finishing above the strike</h4><div class="kodds">' + cols + '</div>' +
-      '<div class="dim" style="margin-top:8px;font-size:12px">Right column = Kalshi minus options, in points. Positive (green): Kalshi rates finishing above the strike likelier than option prices do, so calls look cheap and puts rich; negative (red): the reverse. ' +
-      'Options odds come from the call spread around each strike (mid prices). Colored only at 5+ points on same-day expiries with live quotes.' +
+      '<div class="dim" style="margin-top:8px;font-size:12px">Right column = Kalshi minus options, in points. Options odds come from the call spread around each strike (mid prices). ' +
+      '<b>Backtest (SPY same-day options at 10 AM, Feb 2025 – Dec 2026, 376 days): when the two disagreed by 5+ points, the close landed nearer the options&#39; odds, and trading the gap lost money after spreads. Treat gaps as information, not a buy/sell signal.</b>' +
       (stale ? ' <span class="warn">Option quotes are from ' + esc(new Date(Math.max.apply(null, o.list.map(function (r) { return r.quotedAt; }))).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })) + ', before Kalshi\'s latest prices: compare after the 9:30 AM ET open.</span>' : '') + '</div>';
   }
   function kalshiCard() {
@@ -1224,17 +1224,18 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var parts = location.hash.replace(/^#\/?/, '').split('/');
     var s = DATA.sections.filter(function (x) { return x.id === parts[0]; })[0];
     CK = [];
-    $('view').innerHTML = s ? sectionPage(s, parts[1]) : home(DATA);
+    if (parts[0] === 'os' && window.OS) { $('view').innerHTML = OS.page(parts.slice(1)); OS.mount(parts.slice(1)); }
+    else $('view').innerHTML = s ? sectionPage(s, parts[1]) : home(DATA);
     paintTape();
     var ph = $('view').querySelector('.pagehead');
     if (s && ph) {
       var club = s.kind === 'clubs' ? s.clubs.filter(function (c) { return c.id === parts[1]; })[0] : null;
       ph.insertAdjacentHTML('afterend', quickLinks(club ? club.links : s.links, club ? CLUB_COLORS[club.id] : s.color, club ? club.name : s.name));
     }
-    $('app').classList.toggle('sub', !!s);
-    var dockItems = [{ id: '', name: 'Home', icon: 'home', color: 'blue' }].concat(DATA.sections);
+    $('app').classList.toggle('sub', !!s || parts[0] === 'os');
+    var dockItems = [{ id: '', name: 'Home', icon: 'home', color: 'blue' }].concat(DATA.sections, window.OS ? [{ id: 'os', name: 'OS', icon: 'list', color: 'violet' }] : []);
     $('dock').innerHTML = dockItems.map(function (x) {
-      var on = (s ? s.id : '') === x.id;
+      var on = (parts[0] === 'os' ? 'os' : s ? s.id : '') === x.id;
       return '<a href="#/' + x.id + '" class="' + (on ? 'on' : '') + '" style="--c:' + cvar(x.color) + '">' + icon(x.icon) +
         '<span>' + esc(SHORT[x.id] || x.name) + '</span></a>';
     }).join('');
@@ -1260,5 +1261,355 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   tick(); setInterval(tick, 15000);
   load(); setInterval(load, 5 * 60 * 1000);
 </script>
+<style>
+  /* Personal OS shared UI (2026-12-07): reuses the dashboard's glass tokens (--card, --line, --text...). */
+  .os-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
+  .os-nav a { padding: 7px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font: 600 13px/1 inherit; color: var(--muted); }
+  .os-nav a.on { color: var(--text); border-color: color-mix(in srgb, var(--blue) 55%, var(--line)); }
+  .os-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .os-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .os-tbl th { text-align: left; font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap; }
+  .os-tbl td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .os-tbl tr:hover td { background: rgba(255, 255, 255, .03); }
+  .os-tbl-wrap { overflow-x: auto; }
+  .os-badge { display: inline-block; padding: 2px 8px; border-radius: 99px; font: 600 11px var(--mono); border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+  .os-badge.ok { color: var(--green); border-color: #4ade8055; } .os-badge.bad { color: var(--red); border-color: #ff5a5a55; } .os-badge.warn { color: var(--amber); border-color: #f5c45155; } .os-badge.info { color: var(--blue); border-color: #5b9dff55; }
+  .os-form { display: grid; gap: 10px; }
+  .os-form label { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
+  .os-form input, .os-form textarea, .os-form select { margin: 0; font: inherit; color: var(--text); background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; width: 100%; }
+  .os-form textarea { min-height: 70px; resize: vertical; }
+  .os-btn { font: 600 13px inherit; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--card2); color: var(--text); cursor: pointer; }
+  .os-btn.primary { background: color-mix(in srgb, var(--blue) 30%, transparent); border-color: color-mix(in srgb, var(--blue) 60%, var(--line)); }
+  .os-btn.danger { color: var(--red); }
+  .os-btn:disabled { opacity: .5; cursor: default; }
+  .os-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .os-empty { color: var(--dim); font-size: 14px; padding: 14px 0; }
+  .os-err { color: var(--red); font-size: 13px; margin: 6px 0; }
+  .os-skel { height: 14px; border-radius: 6px; background: linear-gradient(90deg, rgba(255,255,255,.04), rgba(255,255,255,.09), rgba(255,255,255,.04)); background-size: 200% 100%; animation: os-skel 1.2s linear infinite; margin: 8px 0; }
+  @keyframes os-skel { to { background-position: -200% 0; } }
+  @media (prefers-reduced-motion: reduce) { .os-skel { animation: none; } }
+  .os-modal-bg { position: fixed; inset: 0; background: rgba(0, 0, 0, .55); backdrop-filter: blur(6px); z-index: 50; display: grid; place-items: start center; padding: 8vh 14px; }
+  .os-modal { width: min(720px, 100%); max-height: 80vh; overflow: auto; background: rgba(20, 27, 39, .92); border: 1px solid var(--line); border-radius: 16px; padding: 18px; box-shadow: 0 20px 60px rgba(0,0,0,.5); }
+  .os-kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; } .os-kv b { color: var(--muted); font-weight: 500; }
+  .os-pre { font: 12px/1.5 var(--mono); white-space: pre-wrap; background: var(--card2); border: 1px solid var(--line); border-radius: 10px; padding: 10px; overflow-x: auto; }
+</style>
+<script>
+  // ======================= Personal OS client core =======================
+  // Modules register with OS.register({id, name, icon, color, render(sub, args) -> html, mount?(el, sub, args)}).
+  // Pages are #/os/<module>/<sub>/<args...>. Data loads lazily through OS.call(name, args) -> Promise.
+  var OS = window.OS = {
+    modules: [], state: {}, commands: [],
+    register: function (m) { OS.modules = OS.modules.filter(function (x) { return x.id !== m.id; }).concat([m]); },
+    // server call: inside Apps Script use google.script.run; the standalone page POSTs to the web app
+    call: function (name, args) {
+      return new Promise(function (ok, fail) {
+        if (window.google && google.script && google.script.run) return google.script.run.withSuccessHandler(ok).withFailureHandler(function (e) { fail(e); }).osCall(key, name, args || {});
+        fetch(EXEC_URL, { method: 'POST', body: JSON.stringify({ key: key, action: 'os', fn: name, args: args || {} }) })
+          .then(function (r) { return r.json(); }).then(function (j) { if (j.ok) ok(j.data); else fail(new Error(j.error)); }).catch(fail);
+      });
+    },
+    // load-once-then-refresh helper: OS.load('research.list', args) caches the answer in OS.state and re-renders
+    load: function (name, args, force) {
+      var k = name + JSON.stringify(args || {}), st = OS.state[k];
+      if (st && !force && (st.loading || Date.now() - st.at < 30000)) return st;
+      OS.state[k] = { loading: true, at: Date.now(), data: st && st.data, error: null };
+      OS.call(name, args).then(function (d) { OS.state[k] = { at: Date.now(), data: d }; OS.rerender(); })
+        .catch(function (e) { OS.state[k] = { at: Date.now(), error: String(e && e.message || e), data: st && st.data }; OS.rerender(); });
+      return OS.state[k];
+    },
+    invalidate: function (prefix) { Object.keys(OS.state).forEach(function (k) { if (k.indexOf(prefix) === 0) delete OS.state[k]; }); },
+    rerender: function () { if (/^#\/os(\/|$)/.test(location.hash)) OS.paint(); },
+    page: function (parts) {
+      var m = OS.modules.filter(function (x) { return x.id === parts[0]; })[0] || OS.modules.filter(function (x) { return x.id === 'overview'; })[0];
+      var nav = '<div class="os-nav">' + OS.modules.slice().sort(function (a, b) { return (a.order || 50) - (b.order || 50); }).map(function (x) {
+        return '<a href="#/os/' + x.id + '" class="' + (m && x.id === m.id ? 'on' : '') + '">' + esc(x.name) + '</a>';
+      }).join('') + '</div>';
+      var body;
+      try { body = m ? m.render(parts[1] || '', parts.slice(2)) : OS.ui.empty('No modules loaded.'); }
+      catch (e) { body = '<div class="os-err">This page failed to draw: ' + esc(e.message) + '</div>'; }
+      return pageHead('Personal OS' + (m ? ' · ' + m.name : ''), 'Home /', '#/') + nav + '<div id="os-body">' + body + '</div>';
+    },
+    paint: function () {
+      var parts = location.hash.replace(/^#\/?os\/?/, '').split('/').filter(String);
+      var keep = document.activeElement && document.activeElement.id; // don't steal focus from a field being typed in
+      if (keep && /^os-f-/.test(keep) && document.getElementById('os-body')) return;
+      $('view').innerHTML = OS.page(parts);
+      OS.mount(parts);
+    },
+    mount: function (parts) {
+      var m = OS.modules.filter(function (x) { return x.id === parts[0]; })[0];
+      if (m && m.mount) try { m.mount($('os-body'), parts[1] || '', parts.slice(2)); } catch (e) { console.error(e); }
+    },
+    // actions from buttons: OS.act(promiseFn, okMsg) disables the clicked button, shows errors inline
+    act: function (btn, fn) {
+      if (btn) btn.disabled = true;
+      return Promise.resolve().then(fn).then(function (r) { if (btn) btn.disabled = false; OS.rerender(); return r; })
+        .catch(function (e) { if (btn) { btn.disabled = false; btn.insertAdjacentHTML('afterend', '<div class="os-err">' + esc(e && e.message || e) + '</div>'); } });
+    }
+  };
+  OS.ui = {
+    empty: function (t) { return '<div class="os-empty">' + esc(t) + '</div>'; },
+    skeleton: function (n) { var s = ''; for (var i = 0; i < (n || 3); i++) s += '<div class="os-skel" style="width:' + (60 + (i * 13) % 35) + '%"></div>'; return s; },
+    badge: function (t, tone) { return '<span class="os-badge ' + (tone || '') + '">' + esc(t) + '</span>'; },
+    // state from OS.load -> skeleton / error / body(data)
+    view: function (st, body) {
+      if (st.error && st.data == null) return '<div class="os-err">' + esc(st.error) + '</div>';
+      if (st.data == null) return OS.ui.skeleton();
+      return (st.error ? '<div class="os-err">Refresh failed: ' + esc(st.error) + '</div>' : '') + body(st.data);
+    },
+    // cols: [{key, label, fmt?(v,row) -> html (already escaped), sort?: bool}]; sortable + filterable
+    table: function (id, rows, cols, opt) {
+      opt = opt || {};
+      var st = OS.state['tbl:' + id] = OS.state['tbl:' + id] || { q: '', sort: opt.sort || '', dir: -1 };
+      var q = st.q.toLowerCase();
+      var list = (rows || []).filter(function (r) { return !q || cols.some(function (c) { return String(r[c.key] == null ? '' : r[c.key]).toLowerCase().indexOf(q) >= 0; }); });
+      if (st.sort) list = list.slice().sort(function (a, b) { var x = a[st.sort], y = b[st.sort]; return (x === y ? 0 : x > y ? 1 : -1) * st.dir; });
+      var head = cols.map(function (c) { return '<th onclick="OS.ui.sortBy(\'' + id + '\',\'' + c.key + '\')">' + esc(c.label) + (st.sort === c.key ? (st.dir > 0 ? ' ▲' : ' ▼') : '') + '</th>'; }).join('');
+      var body = list.map(function (r) {
+        return '<tr' + (opt.onRow ? ' style="cursor:pointer" onclick="' + opt.onRow(r) + '"' : '') + '>' + cols.map(function (c) {
+          return '<td>' + (c.fmt ? c.fmt(r[c.key], r) : esc(r[c.key] == null ? '' : r[c.key])) + '</td>'; }).join('') + '</tr>';
+      }).join('');
+      return (opt.search === false ? '' : '<div class="os-form" style="margin-bottom:8px"><input id="os-f-q-' + id + '" placeholder="Filter…" value="' + esc(st.q) + '" oninput="OS.ui.filter(\'' + id + '\', this.value)"></div>') +
+        (list.length ? '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>' : OS.ui.empty(opt.empty || 'Nothing here yet.'));
+    },
+    sortBy: function (id, k) { var st = OS.state['tbl:' + id]; if (st.sort === k) st.dir = -st.dir; else { st.sort = k; st.dir = -1; } OS.paint(); },
+    filter: function (id, v) {
+      OS.state['tbl:' + id].q = v;
+      var el = document.getElementById('os-f-q-' + id), pos = el && el.selectionStart;
+      $('view').innerHTML = OS.page(location.hash.replace(/^#\/?os\/?/, '').split('/').filter(String)); // repaint, keep typing
+      var again = document.getElementById('os-f-q-' + id); if (again) { again.focus(); again.setSelectionRange(pos, pos); }
+    },
+    // fields: [{name, label, type: text|textarea|number|date|select|checkbox, options?, value?, required?}]; values read by OS.ui.read(formId)
+    form: function (formId, fields, submitLabel, onSubmit) {
+      return '<form class="os-form" id="' + formId + '" onsubmit="event.preventDefault();' + onSubmit + '">' + fields.map(function (f) {
+        var id = 'os-f-' + formId + '-' + f.name, v = f.value == null ? '' : f.value, req = f.required ? ' required' : '';
+        var input = f.type === 'textarea' ? '<textarea id="' + id + '" name="' + f.name + '"' + req + '>' + esc(v) + '</textarea>'
+          : f.type === 'select' ? '<select id="' + id + '" name="' + f.name + '">' + f.options.map(function (o) { var ov = typeof o === 'object' ? o.value : o, ol = typeof o === 'object' ? o.label : o; return '<option value="' + esc(ov) + '"' + (String(ov) === String(v) ? ' selected' : '') + '>' + esc(ol) + '</option>'; }).join('') + '</select>'
+          : f.type === 'checkbox' ? '<input type="checkbox" id="' + id + '" name="' + f.name + '"' + (v ? ' checked' : '') + ' style="width:auto">'
+          : '<input id="' + id + '" name="' + f.name + '" type="' + (f.type || 'text') + '" value="' + esc(v) + '"' + (f.step ? ' step="' + f.step + '"' : '') + req + '>';
+        return '<label>' + esc(f.label || f.name) + input + (f.help ? '<span class="dim">' + esc(f.help) + '</span>' : '') + '</label>';
+      }).join('') + '<div class="os-row"><button class="os-btn primary" type="submit">' + esc(submitLabel || 'Save') + '</button></div></form>';
+    },
+    read: function (formId) {
+      var out = {}, f = document.getElementById(formId);
+      Array.prototype.forEach.call(f.elements, function (el) {
+        if (!el.name) return;
+        out[el.name] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value;
+      });
+      return out;
+    },
+    modal: function (title, html) {
+      OS.ui.close();
+      document.body.insertAdjacentHTML('beforeend', '<div class="os-modal-bg" id="os-modal" onclick="if(event.target===this)OS.ui.close()"><div class="os-modal" role="dialog" aria-modal="true" aria-label="' + esc(title) + '">' +
+        '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><b>' + esc(title) + '</b><button class="os-btn" onclick="OS.ui.close()">Close</button></div>' + html + '</div></div>');
+    },
+    close: function () { var m = document.getElementById('os-modal'); if (m) m.remove(); },
+    when: function (ms) { return ms ? new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; },
+    kv: function (obj) { return '<div class="os-kv">' + Object.keys(obj).map(function (k) { return '<b>' + esc(k) + '</b><span>' + (obj[k] == null || obj[k] === '' ? '<span class="dim">–</span>' : esc(obj[k])) + '</span>'; }).join('') + '</div>'; }
+  };
+  // commands for the universal command bar (ui_command.html renders them): {id, title, group, keywords?, level, run()}
+  OS.command = function (c) { OS.commands = OS.commands.filter(function (x) { return x.id !== c.id; }).concat([c]); };
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') OS.ui.close(); });
+</script>
+
+<script>
+  // ======================= Personal OS — API Hub page =======================
+  (function () {
+    var TABS = [['', 'Integrations'], ['health', 'Health'], ['apis', 'Custom APIs'], ['webhooks', 'Webhooks'], ['secrets', 'Secrets'], ['system', 'Jobs & approvals']];
+    var tone = function (s) { return s === 'connected' || s === 'done' || s === 'processed' || s === 'accepted' ? 'ok' : s === 'failed' || s === 'rejected' || s === 'error' ? 'bad' : s === 'pending' || s === 'retry' || s === 'queued' || s === 'running' ? 'warn' : ''; };
+    var tabs = function (sub) {
+      return '<div class="seg" style="--c:var(--violet);margin:0 0 14px">' + TABS.map(function (t) {
+        return '<button class="' + (sub === t[0] ? 'on' : '') + '" onclick="location.hash=\'#/os/hub' + (t[0] ? '/' + t[0] : '') + '\'">' + t[1] + '</button>';
+      }).join('') + '</div>';
+    };
+    var H = window.HUB = {
+      test: function (btn, id) { OS.act(btn, function () { return OS.call('hub.test', { id: id }).then(function () { OS.invalidate('hub.'); }); }); },
+      testAll: function (btn) { OS.act(btn, function () { return OS.call('hub.testAll').then(function () { OS.invalidate('hub.'); }); }); },
+      disconnect: function (btn, id) { if (confirm('Disconnect ' + id + '? Its stored key is deleted.')) OS.act(btn, function () { return OS.call('hub.disconnect', { id: id }).then(function () { OS.invalidate('hub.'); OS.invalidate('core.'); }); }); },
+      setSecret: function (name) {
+        OS.ui.modal('Set ' + name, OS.ui.form('hub-sec', [{ name: 'value', label: 'Value (stored server-side, never shown again; leave empty to delete)', type: 'password' }], 'Save', 'HUB.saveSecret(\'' + name + '\')'));
+      },
+      saveSecret: function (name) {
+        var v = OS.ui.read('hub-sec').value;
+        OS.call('core.secretSet', { name: name, value: v }).then(function () { OS.ui.close(); OS.invalidate('core.'); OS.invalidate('hub.'); OS.rerender(); })
+          .catch(function (e) { alert(e.message || e); });
+      },
+      newSecret: function () { var n = (OS.ui.read('hub-newsec').name || '').trim().toUpperCase(); if (n) H.setSecret(n); },
+      editApi: function (id) {
+        var st = OS.state['hub.apis{}'], a = id && st && st.data ? st.data.filter(function (x) { return x.id === id; })[0] : {};
+        a = a || {};
+        var kv = function (o) { return Object.keys(o || {}).map(function (k) { return k + '=' + o[k]; }).join('\n'); };
+        OS.ui.modal(id ? 'Edit ' + a.name : 'New custom API', OS.ui.form('hub-api', [
+          { name: 'name', label: 'Name', value: a.name, required: true },
+          { name: 'baseUrl', label: 'Base URL (https only)', value: a.baseUrl, required: true },
+          { name: 'path', label: 'Endpoint path', value: a.path },
+          { name: 'method', label: 'Method', type: 'select', options: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], value: a.method || 'GET' },
+          { name: 'query', label: 'Query parameters (one per line, key=value)', type: 'textarea', value: kv(a.query) },
+          { name: 'headers', label: 'Headers (one per line, Name: value; put keys in Secrets, not here)', type: 'textarea', value: kv(a.headers) },
+          { name: 'body', label: 'Request body (JSON for POST/PUT/PATCH)', type: 'textarea', value: a.body },
+          { name: 'authType', label: 'Auth', type: 'select', options: [{ value: 'none', label: 'None' }, { value: 'bearer', label: 'Bearer token from a secret' }, { value: 'header', label: 'Header from a secret' }, { value: 'query', label: 'Query parameter from a secret' }], value: a.authType || 'none' },
+          { name: 'authSecret', label: 'Secret name (e.g. MY_API_KEY)', value: a.authSecret },
+          { name: 'authName', label: 'Header or query parameter name (for header/query auth)', value: a.authName },
+          { name: 'retries', label: 'Retries on 5xx/429 (0-3)', type: 'number', value: a.retries || 0 },
+          { name: 'rateLimitPerMin', label: 'Rate limit (requests per minute)', type: 'number', value: a.rateLimitPerMin || 30 },
+          { name: 'responseSchema', label: 'Response JSON schema (optional: type/required/properties/items)', type: 'textarea', value: a.responseSchema ? JSON.stringify(a.responseSchema, null, 1) : '' }
+        ], 'Save', 'HUB.saveApi(\'' + (id || '') + '\')') + '<p class="dim" style="font-size:12px">Request timeout is fixed by Google (about 60 s); private-network and IP-address URLs are refused.</p>');
+      },
+      saveApi: function (id) {
+        var v = OS.ui.read('hub-api'); if (id) v.id = id;
+        OS.call('hub.saveApi', v).then(function () { OS.ui.close(); OS.invalidate('hub.apis'); OS.rerender(); }).catch(function (e) { alert(e.message || e); });
+      },
+      delApi: function (btn, id) { if (confirm('Delete this API?')) OS.act(btn, function () { return OS.call('hub.deleteApi', { id: id }).then(function () { OS.invalidate('hub.apis'); }); }); },
+      send: function (btn, id) {
+        var out = document.getElementById('hub-out');
+        out.innerHTML = OS.ui.skeleton(2);
+        OS.act(btn, function () {
+          return OS.call('hub.send', { id: id, body: (document.getElementById('os-f-hub-body') || {}).value || undefined }).then(function (r) {
+            var pretty = r.body; try { pretty = JSON.stringify(JSON.parse(r.body), null, 2); } catch (e) { /* not JSON */ }
+            out.innerHTML = '<div class="os-row" style="margin:8px 0">' + OS.ui.badge('HTTP ' + r.status, r.status >= 200 && r.status < 300 ? 'ok' : 'bad') + OS.ui.badge(r.ms + ' ms', 'info') +
+              (r.schemaErrors.length ? OS.ui.badge(r.schemaErrors.length + ' schema mismatches', 'warn') : r.json ? OS.ui.badge('schema ok', 'ok') : '') + '</div>' +
+              (r.schemaErrors.length ? '<div class="os-err">' + r.schemaErrors.map(esc).join('<br>') + '</div>' : '') +
+              '<div class="dim" style="font-size:12px;margin:4px 0">' + esc(r.url) + '</div>' +
+              '<details><summary class="dim">Response headers</summary><div class="os-pre">' + esc(JSON.stringify(r.headers, null, 2)) + '</div></details>' +
+              '<div class="os-pre" style="max-height:420px;overflow:auto;margin-top:8px">' + esc(pretty) + '</div>';
+          }).catch(function (e) { out.innerHTML = '<div class="os-err">' + esc(e.message || e) + '</div>'; });
+        });
+      },
+      newHook: function () {
+        var v = OS.ui.read('hub-hook');
+        OS.call('hub.createWebhook', v).then(function (h) {
+          OS.invalidate('hub.webhooks');
+          OS.ui.modal('Webhook created', '<p>Copy the secret now: it is not shown again.</p>' + OS.ui.kv({ 'Webhook id': h.id, 'Secret': h.secretOnce }) +
+            '<p class="dim" style="font-size:12px;margin-top:10px">Send <code>POST ' + esc(EXEC_URL) + '</code> with body ' +
+            '<code>{"action":"oshook","hook":"' + esc(h.id) + '","ts":&lt;ms now&gt;,"sig":&lt;base64 HMAC-SHA256(secret, ts + "." + JSON.stringify(payload))&gt;,"payload":{...}}</code>. ' +
+            'Requests older than 5 minutes, re-sent signatures and bad signatures are rejected and logged.</p>' +
+            '<div class="os-pre">import hmac, hashlib, base64, json, time, requests\nts = int(time.time()*1000); payload = {"event": "backtest_done"}\nmsg = f"{ts}." + json.dumps(payload, separators=(",", ":"))\nsig = base64.b64encode(hmac.new(SECRET.encode(), msg.encode(), hashlib.sha256).digest()).decode()\nrequests.post(EXEC_URL, data=json.dumps({"action": "oshook", "hook": "' + esc(h.id) + '", "ts": ts, "sig": sig, "payload": payload}))</div>');
+          OS.rerender();
+        }).catch(function (e) { alert(e.message || e); });
+      },
+      toggleHook: function (btn, id, on) { OS.act(btn, function () { return OS.call('hub.toggleWebhook', { id: id, enabled: on }).then(function () { OS.invalidate('hub.webhooks'); }); }); },
+      delHook: function (btn, id) { if (confirm('Delete this webhook and its secret?')) OS.act(btn, function () { return OS.call('hub.deleteWebhook', { id: id }).then(function () { OS.invalidate('hub.webhooks'); }); }); },
+      approve: function (btn, id, yes) { OS.act(btn, function () { return OS.call('core.approve', { id: id, approve: yes }).then(function () { OS.invalidate('core.'); }); }); },
+      tick: function (btn) { OS.act(btn, function () { return OS.call('core.tick').then(function (r) { OS.invalidate('core.'); alert(r.skipped || ('Ran ' + r.ran + ' job(s) in ' + r.ms + ' ms')); }); }); },
+      job: function (id) {
+        var st = OS.state['core.jobs{}'], j = st && st.data ? st.data.filter(function (x) { return x.id === id; })[0] : null;
+        if (j) OS.ui.modal('Job ' + j.id, OS.ui.kv({ Kind: j.kind, Status: j.status, Attempts: j.attempts + ' of ' + j.maxAttempts, Created: OS.ui.when(j.created), Started: OS.ui.when(j.startedAt), Finished: OS.ui.when(j.finishedAt), 'Duration (ms)': j.ms, 'Dry run': j.dryRun ? 'yes' : 'no', Error: j.lastError }) +
+          '<h4 style="margin:12px 0 4px">Log</h4><div class="os-pre">' + esc((j.log || []).map(function (l) { return new Date(l.at).toLocaleTimeString() + '  ' + l.m; }).join('\n') || '(empty)') + '</div>' +
+          '<h4 style="margin:12px 0 4px">Payload / result</h4><div class="os-pre">' + esc(JSON.stringify({ payload: j.payload, result: j.result }, null, 2)) + '</div>');
+      }
+    };
+
+    function integrations() {
+      var st = OS.load('hub.integrations');
+      return '<div class="os-row" style="margin-bottom:12px"><button class="os-btn" onclick="HUB.testAll(this)">Test all configured</button><span class="dim" style="font-size:12px">An integration shows Connected only after a real test call succeeds.</span></div>' +
+        OS.ui.view(st, function (list) {
+          return '<div class="os-grid">' + list.map(function (x) {
+            return '<div class="card"><div class="os-row" style="justify-content:space-between"><b>' + esc(x.name) + '</b>' + OS.ui.badge(x.status, tone(x.status)) + '</div>' +
+              '<div class="dim" style="font-size:12px;margin:6px 0">' + esc(x.auth) + (x.secret ? ' · key ' + (x.secretSet ? 'set' : 'not set') : '') + '</div>' +
+              (x.unavailable ? '<div class="dim" style="font-size:13px">' + esc(x.unavailable) + '</div>' :
+              '<div style="font-size:13px">' + esc(x.caps.join(', ')) + '</div>' +
+              '<div class="dim" style="font-size:12px;margin-top:6px">' + (x.lastOk ? 'Last OK ' + esc(OS.ui.when(x.lastOk)) + (x.lastMessage ? ' · ' + esc(x.lastMessage) : '') : 'Never verified') +
+              (x.lastFail ? '<br>Last failure ' + esc(OS.ui.when(x.lastFail)) : '') + '<br>' + x.requests24h + ' requests in 24 h · ' + Math.round(x.errorRate * 100) + '% errors' +
+              (x.modules.length ? '<br>Used by: ' + esc(x.modules.join(', ')) : '') + (x.automations.length ? '<br>Automations: ' + esc(x.automations.join(', ')) : '') + '</div>' +
+              (x.status === 'failed' ? '<div class="os-err">' + esc(x.lastError) + '</div>' : '') +
+              '<div class="os-row" style="margin-top:10px"><button class="os-btn" onclick="HUB.test(this,\'' + x.id + '\')">Test</button>' +
+              (x.secret ? '<button class="os-btn" onclick="HUB.setSecret(\'' + x.secret + '\')">' + (x.secretSet ? 'Reauthorize' : 'Connect') + '</button>' +
+                (x.secretSet ? '<button class="os-btn danger" onclick="HUB.disconnect(this,\'' + x.id + '\')">Disconnect</button>' : '') : '') + '</div>') + '</div>';
+          }).join('') + '</div>';
+        });
+    }
+    function health() {
+      var st = OS.load('hub.health');
+      return OS.ui.view(st, function (h) {
+        var bar = function (r) { var w = Math.round(r.errorRate * 100); return '<span style="display:inline-block;width:60px;height:6px;border-radius:3px;background:var(--line);vertical-align:middle"><span style="display:block;height:6px;border-radius:3px;width:' + w + '%;background:var(--red)"></span></span> ' + w + '%'; };
+        return statTiles([{ label: 'Integrations used (24 h)', value: String(h.rows.length) }, { label: 'Requests (24 h)', value: String(h.rows.reduce(function (t, r) { return t + r.requests; }, 0)) },
+          { label: 'Failed requests', value: String(h.rows.reduce(function (t, r) { return t + r.errors; }, 0)) }, { label: 'AI spend (24 h)', value: '$' + h.ai.costUsd.toFixed(4), sub: h.ai.calls + ' calls, ' + h.ai.failed + ' failed' }], 'violet') +
+          card('By integration', OS.ui.table('hub-health', h.rows, [
+            { key: 'integration', label: 'Integration' }, { key: 'requests', label: 'Requests' }, { key: 'errorRate', label: 'Errors', fmt: function (v, r) { return bar(r); } },
+            { key: 'avgMs', label: 'Avg ms' }, { key: 'p95Ms', label: 'p95 ms' }, { key: 'usedThisMinute', label: 'Rate used (this min)' },
+            { key: 'lastAt', label: 'Last call', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'lastError', label: 'Last error', fmt: function (v) { return v ? '<span class="bad">' + esc(v) + '</span>' : ''; } }
+          ], { empty: 'No outside requests in the last 24 hours.' }), 'violet') + '<div style="height:14px"></div>' +
+          card('Recent requests', OS.ui.table('hub-recent', h.recent, [
+            { key: 'created', label: 'When', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'integration', label: 'Integration' }, { key: 'method', label: 'Method' },
+            { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(String(v || 'error'), v >= 200 && v < 400 ? 'ok' : 'bad'); } }, { key: 'ms', label: 'ms' }, { key: 'url', label: 'URL (redacted)' }
+          ], { search: false, empty: 'No requests yet.' }), 'violet');
+      });
+    }
+    function apis() {
+      var st = OS.load('hub.apis'), sel = OS.state.hubSel;
+      return '<div class="os-row" style="margin-bottom:12px"><button class="os-btn primary" onclick="HUB.editApi()">New custom API</button></div>' + OS.ui.view(st, function (list) {
+        var cur = list.filter(function (a) { return a.id === sel; })[0] || list[0];
+        return '<div class="os-grid" style="grid-template-columns:minmax(220px,1fr) minmax(320px,2fr)">' +
+          card('Saved APIs', list.length ? list.map(function (a) {
+            return '<div class="row" style="cursor:pointer" onclick="OS.state.hubSel=\'' + a.id + '\';OS.rerender()"><div><div class="t">' + esc(a.name) + '</div><div class="s">' + esc(a.method + ' ' + a.baseUrl + (a.path || '')) + '</div></div>' +
+              '<div class="r">' + (a.lastStatus ? OS.ui.badge(String(a.lastStatus), a.lastStatus < 400 ? 'ok' : 'bad') : '') + '</div></div>';
+          }).join('') : OS.ui.empty('No custom APIs yet. Add one to call any HTTPS service with a key stored in Secrets.'), 'violet') +
+          (cur ? card('Console · ' + cur.name, '<div class="os-row" style="margin-bottom:8px">' + OS.ui.badge(cur.method, 'info') + '<code style="font-size:12px">' + esc(cur.baseUrl + (cur.path || '')) + '</code></div>' +
+            (cur.method !== 'GET' ? '<div class="os-form"><label>Body<textarea id="os-f-hub-body">' + esc(cur.body || '') + '</textarea></label></div>' : '') +
+            '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="HUB.send(this,\'' + cur.id + '\')">Send</button><button class="os-btn" onclick="HUB.editApi(\'' + cur.id + '\')">Edit</button><button class="os-btn danger" onclick="HUB.delApi(this,\'' + cur.id + '\')">Delete</button></div>' +
+            '<div id="hub-out"></div>', 'violet') : '') + '</div>';
+      });
+    }
+    function webhooks() {
+      var st = OS.load('hub.webhooks');
+      return card('New webhook', OS.ui.form('hub-hook', [{ name: 'name', label: 'Name', required: true }, { name: 'description', label: 'What sends to it' }], 'Create', 'HUB.newHook()'), 'violet') + '<div style="height:14px"></div>' +
+        OS.ui.view(st, function (list) {
+          return list.length ? list.map(function (h) {
+            return card(h.name + (h.enabled ? '' : ' (disabled)'), OS.ui.kv({ 'Webhook id': h.id, Endpoint: EXEC_URL, Auth: 'HMAC-SHA256 signature + 5-minute timestamp + replay check', Secret: h.secretSet ? 'stored (' + h.secretName + ')' : 'missing', About: h.description }) +
+              '<div class="os-row" style="margin:10px 0"><button class="os-btn" onclick="HUB.toggleHook(this,\'' + h.id + '\',' + !h.enabled + ')">' + (h.enabled ? 'Disable' : 'Enable') + '</button><button class="os-btn danger" onclick="HUB.delHook(this,\'' + h.id + '\')">Delete</button></div>' +
+              OS.ui.table('hub-ev-' + h.id, h.events, [{ key: 'created', label: 'Received', fmt: function (v) { return esc(OS.ui.when(v)); } },
+                { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(v, tone(v)); } }, { key: 'keys', label: 'Payload fields', fmt: function (v) { return esc((v || []).join(', ')); } },
+                { key: 'error', label: 'Error' }, { key: 'result', label: 'Handled by' }], { search: false, empty: 'No deliveries yet.' }), 'violet') + '<div style="height:14px"></div>';
+          }).join('') : OS.ui.empty('No webhooks yet.');
+        });
+    }
+    function secrets() {
+      var st = OS.load('core.secrets');
+      return card('Secrets', '<p class="dim" style="font-size:13px;margin-top:0">Stored as Apps Script properties on Google\'s server. The page can only see whether one is set; values never come back, are never logged and are never sent to the AI.</p>' +
+        OS.ui.view(st, function (list) {
+          return list.map(function (s) {
+            return '<div class="row"><div><div class="t" style="font-family:var(--mono)">' + esc(s.name) + '</div></div><div class="r">' + OS.ui.badge(s.set ? 'set' : 'not set', s.set ? 'ok' : '') +
+              ' <button class="os-btn" onclick="HUB.setSecret(\'' + s.name + '\')">' + (s.set ? 'Replace' : 'Set') + '</button></div></div>';
+          }).join('');
+        }) + '<div style="margin-top:12px">' + OS.ui.form('hub-newsec', [{ name: 'name', label: 'Add another secret (NAME_LIKE_THIS)' }], 'Add', 'HUB.newSecret()') + '</div>', 'violet');
+    }
+    function system() {
+      var jobs = OS.load('core.jobs'), aps = OS.load('core.approvals'), evs = OS.load('core.events'), ai = OS.load('core.aiUsage');
+      return '<div class="os-row" style="margin-bottom:12px"><button class="os-btn" onclick="HUB.tick(this)">Run due jobs now</button><span class="dim" style="font-size:12px">Jobs also run when the Dip-Buy VM checks in (every minute) and while a dashboard page is open.</span></div>' +
+        card('Waiting for your approval', OS.ui.view(aps, function (list) {
+          var pend = list.filter(function (a) { return a.status === 'pending'; });
+          return (pend.length ? pend.map(function (a) {
+            return '<div class="row"><div><div class="t">' + esc(a.summary) + '</div><div class="s">' + esc(a.kind) + ' · requested by ' + esc(a.requestedBy) + ' · ' + esc(OS.ui.when(a.created)) + '</div>' +
+              '<details><summary class="dim" style="font-size:12px">Exact action</summary><div class="os-pre">' + esc(JSON.stringify(a.payload, null, 2)) + '</div></details></div>' +
+              '<div class="r"><button class="os-btn primary" onclick="HUB.approve(this,\'' + a.id + '\',true)">Approve</button> <button class="os-btn danger" onclick="HUB.approve(this,\'' + a.id + '\',false)">Reject</button></div></div>';
+          }).join('') : OS.ui.empty('Nothing is waiting for approval.')) +
+            '<details style="margin-top:8px"><summary class="dim">History</summary>' + OS.ui.table('hub-aphist', list.filter(function (a) { return a.status !== 'pending'; }), [
+              { key: 'decidedAt', label: 'Decided', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'summary', label: 'Action' }, { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(v, tone(v)); } }, { key: 'error', label: 'Error' }], { search: false }) + '</details>';
+        }), 'violet') + '<div style="height:14px"></div>' +
+        card('Jobs', OS.ui.view(jobs, function (list) {
+          return OS.ui.table('hub-jobs', list, [{ key: 'created', label: 'Queued', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'kind', label: 'Kind' },
+            { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(v, tone(v)); } }, { key: 'attempts', label: 'Tries' }, { key: 'ms', label: 'ms' },
+            { key: 'lastError', label: 'Error' }], { onRow: function (r) { return 'HUB.job(\'' + r.id + '\')'; }, empty: 'No jobs yet.' });
+        }), 'violet') + '<div style="height:14px"></div>' +
+        '<div class="os-grid">' + card('Events', OS.ui.view(evs, function (list) {
+          return OS.ui.table('hub-events', list, [{ key: 'created', label: 'When', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'type', label: 'Type' }, { key: 'actor', label: 'By' },
+            { key: 'payload', label: 'Payload', fmt: function (v) { return '<span class="dim" style="font-size:12px">' + esc(JSON.stringify(v).slice(0, 120)) + '</span>'; } }], { empty: 'No events yet.' });
+        }), 'violet') + card('AI usage', OS.ui.view(ai, function (u) {
+          return (u.configured ? '' : '<div class="warn" style="font-size:13px;margin-bottom:8px">AI is off until ANTHROPIC_KEY is set under Secrets.</div>') +
+            OS.ui.kv({ 'Calls (all time)': u.calls, 'Spend (all time)': '$' + u.costUsd.toFixed(4) }) +
+            OS.ui.table('hub-ai', u.recent, [{ key: 'created', label: 'When', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'task', label: 'Task' }, { key: 'model', label: 'Model' },
+              { key: 'ok', label: 'OK', fmt: function (v) { return OS.ui.badge(v ? 'ok' : 'failed', v ? 'ok' : 'bad'); } }, { key: 'costUsd', label: '$', fmt: function (v) { return (v || 0).toFixed(4); } }], { search: false, empty: 'No AI calls yet.' });
+        }), 'violet') + '</div>';
+    }
+    OS.register({ id: 'hub', name: 'API Hub', order: 80, render: function (sub) {
+      var body = sub === 'health' ? health() : sub === 'apis' ? apis() : sub === 'webhooks' ? webhooks() : sub === 'secrets' ? secrets() : sub === 'system' ? system() : integrations();
+      return tabs(sub) + body;
+    } });
+    OS.command({ id: 'nav.hub', title: 'Open API Hub', group: 'Navigation', keywords: 'integrations connections api keys', level: 'read', run: function () { location.hash = '#/os/hub'; } });
+    OS.command({ id: 'nav.hub.approvals', title: 'Review pending approvals', group: 'Navigation', keywords: 'approve consequential actions', level: 'read', run: function () { location.hash = '#/os/hub/system'; } });
+    OS.command({ id: 'hub.testall', title: 'Test all integrations', group: 'Actions', keywords: 'health check connections', level: 'internal', run: function () { return OS.call('hub.testAll'); } });
+  })();
+</script>
+
 </body>
 </html>
