@@ -414,11 +414,11 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     // open instantly with the last data this device saw, then swap in fresh data when the server answers (6-12 s)
     if (!DATA) try {
       var last = JSON.parse(localStorage.getItem('dashData') || 'null');
-      if (last) { DATA = last; $('gate').hidden = true; $('app').hidden = false; $('dock').hidden = false; route(); }
+      if (last) { DATA = last; $('gate').hidden = true; $('app').hidden = false; $('dock').hidden = false; route(); settleIn(); }
     } catch (e) { /* no storage or bad copy: wait for the server */ }
     fetchData(function (d) { store('set', key); DATA = d; try { localStorage.setItem('dashData', JSON.stringify(d)); } catch (e) { /* full: skip */ } $('gate').hidden = true; $('app').hidden = false; $('dock').hidden = false; route(); settleIn(); startPolling(); },
       function (err) {
-        if (/Wrong key/.test(err.message)) { key = ''; store('del'); showGate('That key didn\'t work.'); }
+        if (/Wrong key/.test(err.message)) { key = ''; store('del'); try { localStorage.removeItem('dashData'); } catch (e) { /* no storage */ } showGate('That key didn\'t work.'); }
         else { if ($('app').hidden) showGate('Error: ' + err.message); $('updated').innerHTML = '<span class="dot" style="background:var(--red);box-shadow:0 0 10px var(--red)"></span>' + esc('Couldn\'t refresh: ' + err.message); }
       });
   }
