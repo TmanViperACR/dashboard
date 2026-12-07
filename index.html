@@ -14,7 +14,9 @@
 <meta name="theme-color" content="#0a0d12">
 <style>
   :root {
-    --bg: #0a0d12; --card: #11161d; --card2: #151b24; --line: #1f2731; --text: #e8edf3; --muted: #8391a3; --dim: #556173;
+    /* glass (2026-12-07): see-through panels over soft color glows; solid fallbacks below for reduced transparency */
+    --bg: #070a10; --card: rgba(24, 32, 46, .42); --card2: rgba(255, 255, 255, .045); --line: rgba(255, 255, 255, .09); --text: #eef2f7; --muted: #93a1b4; --dim: #5f6c80;
+    --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .07), 0 10px 30px rgba(0, 0, 0, .28);
     --blue: #5b9dff; --pink: #ff5c9a; --red: #ff5a5a; --violet: #a78bfa; --teal: #2dd4bf; --gray: #8a94a6;
     --amber: #f5c451; --green: #4ade80; --orange: #ff8a3d;
     --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
@@ -22,7 +24,22 @@
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html { background: var(--bg); }
   body { margin: 0; color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
-         background: radial-gradient(900px 500px at 10% -10%, #14213a55, transparent), var(--bg); min-height: 100vh; }
+         background: transparent; min-height: 100vh; } /* html paints --bg; a body background would cover the glows */
+  /* fixed color glows behind the glass; fixed so scrolling doesn't repaint them */
+  body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(720px 540px at 6% 2%, rgba(91, 157, 255, .34), transparent 70%),
+                radial-gradient(660px 540px at 94% 16%, rgba(167, 139, 250, .28), transparent 70%),
+                radial-gradient(780px 580px at 70% 98%, rgba(45, 212, 191, .20), transparent 70%),
+                radial-gradient(560px 440px at 16% 80%, rgba(255, 92, 154, .14), transparent 70%); }
+  .card, .tile, .stat, .strip, .chip, .seg, .back, .tabs a, input {
+    -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); box-shadow: var(--glass-edge); }
+  /* light sheen from the top-left, like light on glass */
+  .card, .tile, .stat, .strip { background-image: linear-gradient(145deg, rgba(255, 255, 255, .07), rgba(255, 255, 255, .01) 45%, rgba(255, 255, 255, 0)); }
+  .tile:hover { background-color: rgba(36, 48, 68, .5); }
+  @media (prefers-reduced-transparency: reduce) {
+    :root { --card: #11161d; --card2: #151b24; --line: #1f2731; }
+    body::before { display: none; }
+  }
   main { max-width: 1180px; margin: 0 auto; padding: 22px 18px 120px; }
   a { color: inherit; text-decoration: none; }
   button { font: inherit; color: inherit; }
@@ -130,7 +147,7 @@
   .chart { display: block; width: 100%; height: 90px; margin-bottom: 12px; }
   .note { color: var(--dim); font-size: 12px; margin-top: 4px; }
 
-  .dock { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 4px; padding: 6px; background: #121821e6; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 22px; z-index: 5; }
+  .dock { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(14px + env(safe-area-inset-bottom)); display: flex; gap: 4px; padding: 6px; background: rgba(16, 22, 32, .55); backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(14px); border: 1px solid var(--line); border-radius: 22px; z-index: 5; }
   .dock a { display: grid; justify-items: center; gap: 3px; padding: 8px 12px; border-radius: 16px; color: var(--muted); font-size: 11px; min-width: 62px; }
   .dock a svg { width: 21px; height: 21px; }
   .dock a.on { color: var(--text); background: #ffffff10; }
@@ -166,7 +183,7 @@
   }
   /* --- v6 additions --- */
   :root { --cyan: #38bdf8; }
-  html, body { background-color: var(--bg); overscroll-behavior-y: none; }
+  html { background-color: var(--bg); } html, body { overscroll-behavior-y: none; }
   .top { align-items: flex-start; }
   .hello { font-size: 34px; font-weight: 700; letter-spacing: -.02em; line-height: 1.1; }
   .top .clock { font-size: 40px; text-align: right; }
