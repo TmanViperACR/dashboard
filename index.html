@@ -60,6 +60,16 @@
   .bad { color: var(--red); } .warn { color: var(--amber); } .ok { color: var(--green); }
   .empty { color: var(--dim); font-size: 14px; padding: 6px 0; }
 
+  /* Kalshi odds ticker tape: scrolls right to left, pauses on hover, still for reduced motion */
+  .tape { overflow: hidden; margin: -8px 0 18px; border-block: 1px solid var(--line); -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
+  .tape-in { display: inline-flex; gap: 34px; padding: 8px 0; white-space: nowrap; animation: tape var(--dur, 60s) linear infinite; font: 500 12px/1.4 var(--mono); color: var(--muted); }
+  .tape:hover .tape-in { animation-play-state: paused; }
+  .tape-in b { color: var(--text); font-weight: 600; }
+  @keyframes tape { to { transform: translateX(-50%); } }
+  @media (prefers-reduced-motion: reduce) { .tape { overflow-x: auto; } .tape-in { animation: none; } }
+  .kodds { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 26px; }
+  .kodds h4 { margin: 6px 0 4px; font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+
   .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: -2px 0 12px; font-size: 12px; color: var(--muted); }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }
   .legend i { width: 8px; height: 8px; border-radius: 50%; background: var(--c); box-shadow: 0 0 8px var(--c); }
@@ -312,6 +322,7 @@
       <div><div class="hello" id="hello"></div><div class="when" id="when"></div></div>
       <div class="right"><div class="clock" id="clock"></div><span class="chip" id="updated"><span class="dot"></span>Loading</span></div>
     </div>
+    <div class="tape" id="tape" hidden aria-label="Kalshi market odds"></div>
     <div id="view"></div>
   </div>
 </main>
@@ -645,6 +656,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       fetchQuotes(function (r) {
         IN_FLIGHT = false;
         if (r && r.dipbuy) DATA.dipbuy = r.dipbuy;   // the Dip-Buy card's state rides along with every price poll
+        if (r && r.kalshi && !r.kalshi.error) { DATA.kalshi = r.kalshi; paintTape(); var kc = $('live-kalshi'); if (kc) kc.innerHTML = kalshiCard(); }
         if (!r || !r.quotes || r.quotes.error || r.quotes.needKey) { if (r && r.dipbuy) paintLive(); return; }
         QUOTES = r.quotes; QUOTES_AT = r.at;
         paintLive();
@@ -674,6 +686,66 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       if (e.childElementCount === 0 && oldT[k] != null) rollDigits(e, oldT[k]); else e.classList.add('tick-whole');
     });
   }
+  // ---------- Kalshi odds: ticker tape (every page) and card (Stocks page) ----------
+  function kWhen(d) { return d === DATA.today ? 'today' : new Date(d + 'T12:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); }
+  function kPct(p) { return p == null ? '–' : p + '%'; }
+  function kNum(n) { return n == null ? '–' : Math.round(n).toLocaleString(); }
+  function tapeItems(k) {
+    var out = [], short = { spx: 'S&P', ndx: 'Nasdaq' };
+    (k.indexes || []).forEach(function (x) {
+      var n = short[x.id] || x.name, w = kWhen(x.date);
+      if (x.day) out.push([n + ' green ' + w, x.day.green], [n + ' +1% ' + w, x.day.up1], [n + ' −1% ' + w, x.day.down1]);
+      if (x.week) out.push([n + ' green this week', x.week.green]);
+    });
+    (k.holdings || []).forEach(function (h) { if (h.p != null) out.push([h.ticker + ' ITM', h.p]); else if (h.green != null) out.push([h.ticker + ' green', h.green]); });
+    if (k.fed && k.fed.list[0]) out.push([k.fed.title.replace(/^Fed decision in /, 'Fed ').replace('?', '') + ': ' + k.fed.list[0].name, k.fed.list[0].p, k.fed.list[0].chg]);
+    if (k.cpi) k.cpi.list.forEach(function (c) { out.push([k.cpi.title + ' ' + c.name.toLowerCase(), c.p]); });
+    if (k.btc) out.push(['BTC 5 PM median', null, null, '$' + kNum(k.btc.mid)]);
+    return out.map(function (x) {
+      var chg = x[2] ? ' <span class="' + (x[2] > 0 ? 'pos' : 'neg') + '">' + (x[2] > 0 ? '▲' : '▼') + Math.abs(x[2]) + '</span>' : '';
+      return '<span>' + esc(x[0]) + ' <b>' + esc(x[3] || kPct(x[1])) + '</b>' + chg + '</span>';
+    }).join('');
+  }
+  function paintTape() {
+    var t = $('tape'), k = DATA && DATA.kalshi;
+    if (!t) return;
+    if (!k || k.error || !k.indexes) { t.hidden = true; return; }
+    var items = tapeItems(k);
+    if (t.getAttribute('data-src') === items) return; // same odds: don't restart the scroll
+    t.setAttribute('data-src', items);
+    t.hidden = false;
+    // two copies side by side, scrolled by half, loop without a seam
+    t.innerHTML = '<div class="tape-in" style="--dur:' + Math.max(40, (items.match(/<span>/g) || []).length * 5) + 's">' + items + items + '</div>';
+  }
+  function kalshiCard() {
+    var k = DATA.kalshi;
+    if (!k) return '';
+    if (k.error) return card('Kalshi odds', empty('Kalshi: ' + k.error), 'violet');
+    var tone = function (p) { return p >= 60 ? 'ok' : p <= 40 ? 'bad' : ''; };
+    var r = function (title, p, sub, colored) { return { title: title, sub: sub, right: kPct(p), tone: colored ? tone(p) : '' }; }; // color only the green/red odds
+    var blocks = (k.indexes || []).map(function (x) {
+      var d = x.day, w = x.week, list = [];
+      if (d) list.push(r('Closes green (above ' + kNum(x.prev) + ')', d.green, '', true), r('Up 1% or more', d.up1), r('Up 2% or more', d.up2),
+        r('Down 1% or more', d.down1), r('Down 2% or more', d.down2),
+        { title: 'Expected close', sub: 'middle 50%: ' + kNum(d.lo) + ' – ' + kNum(d.hi), right: kNum(d.mid) });
+      var weekRows = w ? [r('Week ends green (vs ' + kNum(x.weekRef) + ')', w.green, 'close ' + kWhen(x.weekDate) + ' · thin market, rough', true),
+        r('Week up 2% or more', w.up2), r('Week down 2% or more', w.down2)] : [];
+      return '<div><h4>' + esc(x.name + ' (' + x.etf + ') · close ' + kWhen(x.date)) + '</h4>' + rows(list.concat(weekRows), 'No open markets.') + '</div>';
+    }).join('');
+    var held = (k.holdings || []).map(function (h) {
+      if (h.none) return { title: h.ticker, sub: 'No Kalshi market on this stock', right: '–' };
+      if (h.btc) return { title: h.ticker, sub: 'trades with bitcoin · BTC at 5 PM ET ' + (k.btc ? kWhen(k.btc.date) : '') + ', middle 50%: $' + (k.btc ? kNum(k.btc.lo) + ' – $' + kNum(k.btc.hi) : '–'), right: k.btc ? '$' + kNum(k.btc.mid) : '–' };
+      if (h.green != null) return { title: h.ticker + ' green ' + kPct(h.green), sub: h.text + ' · up 2%+: ' + kPct(h.up2) + ' · down 2%+: ' + kPct(h.down2), right: kPct(h.green), tone: tone(h.green) };
+      return { title: h.ticker, sub: h.text, right: kPct(h.p), tone: tone(h.p) };
+    });
+    var macro = [];
+    if (k.fed) macro = macro.concat(k.fed.list.filter(function (x) { return x.p >= 3; }).map(function (x) { return { title: k.fed.title.replace('?', '') + ': ' + x.name, right: kPct(x.p), sub: x.chg ? (x.chg > 0 ? '+' : '') + x.chg + ' pts since yesterday' : '' }; }));
+    if (k.cpi) macro = macro.concat(k.cpi.list.map(function (x) { return { title: k.cpi.title + ' ' + x.name.toLowerCase() + ' (MoM)', right: kPct(x.p) }; }));
+    return card('Kalshi odds', '<div class="kodds">' + blocks +
+      '<div><h4>Your positions</h4>' + rows(held, 'No open positions.') + '<h4 style="margin-top:14px">Macro</h4>' + rows(macro, 'No open Fed or CPI markets.') + '</div></div>' +
+      '<div class="dim" style="margin-top:10px;font-size:12px">Kalshi mid prices (between bid and ask), updated ' + ago(k.at) + ' ago. Index odds are for the S&amp;P 500 / Nasdaq-100 at 4 PM ET; SPY and QQQ track them.</div>', 'violet');
+  }
+
   // only the digits that changed roll, right to left (aligned from the right, where prices change)
   function rollDigits(e, before) {
     var t = e.textContent, n = 0, out = '';
@@ -1098,7 +1170,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return '<div class="cal-month"><div class="cal-head"><span>' + esc(first.toLocaleDateString([], { month: 'long', year: 'numeric' })) + '</span>' +
         '<span class="' + (tot >= 0 ? 'pos' : 'neg') + '">' + money(tot) + '</span></div><div class="cal-grid">' + cells + '</div></div>';
     }).join('');
-    return head + '<div id="live-rh">' + rhLive(s, b, st) + '</div><div class="grid2">' +
+    return head + '<div id="live-rh">' + rhLive(s, b, st) + '</div><div id="live-kalshi" style="margin-bottom:16px">' + kalshiCard() + '</div><div class="grid2">' +
       card('Profit over time', signed(b.days.map(function (x) { return { d: x.d, v: x.c }; }), 'line', { y: 'Running profit ($)', fmt: money })) +
       card('Daily net', signed(b.days.map(function (x) { return { d: x.d, v: x.n }; }), 'bars', { y: 'Net per day ($)', fmt: money })) + '</div>' +
       (!st && strats.length > 1 ? card('Profit by strategy', multiLine(strats.map(function (x, i) {
@@ -1114,6 +1186,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var s = DATA.sections.filter(function (x) { return x.id === parts[0]; })[0];
     CK = [];
     $('view').innerHTML = s ? sectionPage(s, parts[1]) : home(DATA);
+    paintTape();
     var ph = $('view').querySelector('.pagehead');
     if (s && ph) {
       var club = s.kind === 'clubs' ? s.clubs.filter(function (c) { return c.id === parts[1]; })[0] : null;
