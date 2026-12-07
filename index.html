@@ -2260,7 +2260,7 @@ var ResearchUI = (function () {
       jsonField('series','Return or equity series (JSON)',row.series,'Up to 500 ordered observations. Each needs a date or ISO timestamp and equity or decimal return. Optional fields: benchmarkEquity or benchmarkReturn, exposure (gross), turnover and regime.'),
       jsonField('trades','Closed trade ledger (JSON)',row.trades,'Use pnl for net P&L. Optional fields: costs, slippage and notional.'),
       jsonField('parameters','Parameters (JSON)',row.parameters),jsonField('reportedMetrics','Externally reported metrics (JSON)',row.reportedMetrics),
-      jsonField('artifacts','Artifact references (JSON)',row.artifacts,'Use short labels and paths or URLs.'),
+      jsonField('artifacts','Artifact references (JSON)',row.artifacts,'Use short labels and paths or URLs. For GitHub, set sourceFile to a repository-relative path and optionally repo to owner/repo.'),
       jsonField('visualizations','Visualization references (JSON)',row.visualizations),
       jsonField('sensitivity','Parameter sensitivity cells (JSON)',row.sensitivity,'Each cell needs x and y labels and a numeric value.'),
       jsonField('integrity','Integrity evidence (JSON)',row.integrity,'Use issue keys from Integrity. Give the observed evidence for each issue.'),
@@ -2410,6 +2410,23 @@ var ResearchUI = (function () {
       histogram('Trade net P&L distribution',c.tradePnL,false) + heat('Regime returns',c.regimes,true,3) + sensitivity(c.sensitivity) +
       '</div>' + OS.ui.view(OS.load('research.correlation',{ids:other ? [run.id,other.id] : [run.id]}),matrixChart);
   }
+  api.githubCommit = function (id, button) {
+    var result = button.nextElementSibling;
+    return OS.act(button,function () {
+      result.textContent = 'Checking GitHub…';
+      return OS.call('research.githubCommit',{id:id}).then(function (data) {
+        if (data.message) {
+          result.textContent = data.message;
+          return;
+        }
+        var status = data.matches === true ? 'Matches the GitHub default branch' :
+          data.matches === false ? 'Differs from the GitHub default branch' : 'File comparison unavailable';
+        result.innerHTML = '<p><a target="_blank" rel="noopener noreferrer" href="' + esc(data.url) + '">View commit on GitHub</a>' +
+          (data.date ? ' · ' + esc(data.date) : '') + '</p><p class="rl-notes">' + esc(data.commitMessage) + '</p><p>' +
+          esc(status + (data.file ? ' · ' + data.file : ' · record a repository-relative source file')) + '</p>';
+      }).catch(function (error) { result.textContent = error.message || String(error); });
+    });
+  };
   function experiments(data,id,compareId) {
     var intro = '<div class="os-row"><h2>Experiments</h2>' + button('Record experiment',action('record')) + '</div>';
     if (!id) return intro + table('runs',data.experiments,[col('title','Experiment',function (v,r) { return link('experiments',r.id,v); }),
@@ -2428,6 +2445,9 @@ var ResearchUI = (function () {
         button('Ask research assistant',action('question',r.id,compareId || '')) + '</div></div>' +
         '<p class="dim">' + esc(r.id) + (r.versionOf ? ' · ' + link('experiments',r.versionOf,'Original version') : '') + '</p>' + picker +
         (compareId ? OS.ui.view(OS.load('research.experiment',{id:compareId}),contents) : contents(null)) +
+        section('GitHub','<button class="os-btn" type="button" onclick="' +
+          esc('ResearchUI.githubCommit(' + JSON.stringify(r.id) + ',this)') +
+          '">Check GitHub commit</button><div role="status"></div>') +
         section('Run record',details(r,Object.assign({},experimentFields,{date:'Run date',runtimeMs:'Runtime (ms)',randomSeed:'Random seed',verdict:'Verdict'})) +
           ['parameters','artifacts','visualizations','reportedMetrics'].filter(function (key) { return r[key] != null; }).map(function (key) {
             return '<details><summary>' + esc({parameters:'Parameters',artifacts:'Artifacts',visualizations:'Visualization references',reportedMetrics:'Externally reported metrics'}[key]) +
@@ -2579,7 +2599,7 @@ var ResearchUI = (function () {
 <script>
 var DecisionUI = (function () {
   var api = {};
-  var tabs = { journal:'Journal', analytics:'Analytics', coach:'AI coach' };
+  var tabs = { journal:'Journal', analytics:'Analytics', assumptions:'Failed assumptions', coach:'AI coach' };
   var categories = ['Academic','Career','Financial','Trading','Research','Business','Productivity','Personal'];
   var importance = ['Low','Medium','High'], quality = ['Good','Poor'];
   var fields = { title:'Decision title', context:'Context', problem:'Problem to solve', alternatives:'Alternatives considered',
@@ -2685,6 +2705,37 @@ var DecisionUI = (function () {
         api.edit(null,prefill);
       });
     },'Load the Tutor’s current estimates of expected gain per study minute.');
+  };
+  api.download = function (format, button) {
+    return OS.act(button,function () {
+      return OS.call('decisions.export',{format:format}).then(function (content) {
+        var type = format === 'csv' ? 'text/csv' : 'text/markdown';
+        var url = URL.createObjectURL(new Blob([content],{type:type + ';charset=utf-8'}));
+        var anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = 'decision-journal.' + format;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(function () { URL.revokeObjectURL(url); },1000);
+      });
+    });
+  };
+  api.finalReflection = function () {
+    modal('Reflect on the STA301 final',[
+      field('actualOutcome','What felt solid, and where did you get stuck?','textarea',null,true),
+      field('surprises','What surprised you?','textarea'),
+      field('assumptionsWrong','What study assumptions failed?','textarea'),
+      field('lessons','What would you change next time?','textarea',null,true)
+    ],'Save reflection',function (values) {
+      return OS.call('tutor.reflectFinal',values).then(function () {
+        OS.ui.close();
+        OS.invalidate('decisions.');
+        var hash = href('journal','sta301-final-readiness');
+        if (location.hash === hash) OS.rerender();
+        else location.hash = hash;
+      });
+    },'Record your reflection after the exam, even if you are still waiting for the official score.');
   };
   api.finalResult = function () {
     modal('Record STA301 final score',[field('score','Official final exam score (%)','number',null,true)],'Record score',function (values) {
@@ -2872,8 +2923,10 @@ var DecisionUI = (function () {
   }
   function journal(data,id) {
     if (!id) return '<div class="os-row dj-spread"><h2>Decision journal</h2><div class="os-row">' + btn('New decision','edit') + btn('STA301 study-time template','studyTemplate') +
+      '<button class="os-btn" type="button" onclick="DecisionUI.download(\'md\',this)">Download Markdown</button>' +
+      '<button class="os-btn" type="button" onclick="DecisionUI.download(\'csv\',this)">Download CSV</button>' +
       (data.today >= '2026-12-10' && !data.decisions.some(function (row) { return row.id === 'sta301-final-readiness'; }) ?
-        btn('Record STA301 final score','finalResult') : '') + '</div></div>' +
+        btn('Record STA301 final score','finalResult') + btn('Reflect on STA301 final','finalReflection') : '') + '</div></div>' +
       table('journal',data.decisions,[col('title','Decision',function (value,row) { return link(row.id,value); }),col('category','Category'),col('date','Decision date'),
         col('importance','Importance'),col('reviewDate','Review date'),col('locked','Status',function (v) { return OS.ui.badge(v ? 'Finalized' : 'Draft',v ? 'ok' : 'info'); })],
       'Record the reasoning and evidence behind a decision while it is still fresh.');
@@ -2882,7 +2935,9 @@ var DecisionUI = (function () {
     var reviews = data.reviews;
     var decisions = Object.assign({},row,{confidence:percent(row.confidence)});
     var managed = id === 'sta301-final-readiness';
-    var actions = managed ? (!reviews.length && data.today >= row.reviewDate ? btn('Record final score','finalResult') : '') : row.locked ? btn('Record outcome review','review',id) :
+    var actions = managed ? (data.today >= row.reviewDate ?
+      (reviews.some(function (r) { return r.id === id + ':result'; }) ? '' : btn('Record final score','finalResult')) +
+      (reviews.some(function (r) { return r.kind === 'reflection'; }) ? '' : btn('Reflect on final','finalReflection')) : '') : row.locked ? btn('Record outcome review','review',id) :
       btn('Edit draft','edit',id) + btn('Analyze draft','ask',id) + btn('Finalize decision','finalize',id);
     return '<div class="os-row dj-spread"><h2>' + esc(row.title) + '</h2><div class="os-row">' + actions + '</div></div>' +
       '<div class="os-row">' + OS.ui.badge(row.locked ? 'Finalized' : 'Draft',row.locked ? 'ok' : 'info') + ' ' + esc(row.category) +
@@ -2890,7 +2945,7 @@ var DecisionUI = (function () {
       block('Original decision',detail(decisions,Object.assign({id:'Record ID',date:'Decision date',reviewDate:'Review date',importance:'Importance',confidence:'Confidence'},fields))) +
       block('Weighted decision matrix',matrixContent(row)) + block('Forecasts',OS.ui.view(OS.load('decisions.forecasts',{id:id}),function (rows) { return forecastContent(rows,id,managed); })) +
       block('Outcome reviews',reviews.length ? reviews.map(function (r) {
-        return '<details><summary>' + esc(r.reviewDate + (r.decisionQuality ? ' · Decision ' + r.decisionQuality : '') + ' · Outcome ' + r.outcomeQuality) + '</summary>' +
+        return '<details><summary>' + esc(r.reviewDate + (r.kind === 'reflection' ? ' · Exam reflection' : (r.decisionQuality ? ' · Decision ' + r.decisionQuality : '') + ' · Outcome ' + r.outcomeQuality)) + '</summary>' +
           detail(r,Object.assign({id:'Review ID',expectedOccurred:'Expected outcome occurred',decisionQuality:'Decision quality',outcomeQuality:'Outcome quality',
             sameDecisionAgain:'Same choice again'},reviewFields)) + '</details>';
       }).join('') : OS.ui.empty(row.locked ? 'Record an outcome review when evidence is available.' : 'Finalize the decision to record an outcome review.'));
@@ -2982,7 +3037,11 @@ var DecisionUI = (function () {
     var nav = '<nav class="os-nav" aria-label="Decision Journal">' + Object.keys(tabs).map(function (tab) {
       return '<a href="' + href(tab) + '"' + (sub === tab ? ' class="on" aria-current="page"' : '') + '>' + tabs[tab] + '</a>';
     }).join('') + '</nav>';
-    var body = sub === 'analytics' ? '<h2>Decision analytics</h2><details' + (Object.keys(filters()).some(function (k) { return !!filters()[k]; }) ? ' open' : '') + '><summary>Filter records</summary>' + filterForm() + '</details>' +
+    var body = sub === 'assumptions' ? OS.ui.view(OS.load('decisions.failedAssumptions'),function (rows) {
+      return block('Assumptions that failed',table('failed-assumptions',rows,[
+        col('title','Decision',function (title,row) { return link(row.decisionId,title); }),col('reviewDate','Review date'),
+        col('assumptions','Failed assumptions'),col('lessons','Lessons')],'Record a failed assumption in an outcome review to see it here.'));
+    }) : sub === 'analytics' ? '<h2>Decision analytics</h2><details' + (Object.keys(filters()).some(function (k) { return !!filters()[k]; }) ? ' open' : '') + '><summary>Filter records</summary>' + filterForm() + '</details>' +
       OS.ui.view(OS.load('decisions.workspace',filters()),analytics) : sub === 'coach' ?
       block('AI coach','<p>Ask about patterns, assumptions or lessons in your decisions.</p>' + btn('Ask the AI coach','ask')) :
       OS.ui.view(OS.load('decisions.journal',args[0] ? {id:decodeURIComponent(args[0])} : {}),function (data) {
@@ -7520,7 +7579,9 @@ var TS = (function () {
 
 <style>
   .help-guide { max-width: 46rem; overflow-wrap: anywhere; }
-  .help-guide input { min-height: 44px; }
+  .help-guide input[type="search"] { min-height: 44px; }
+  #help-exam-checklist-result label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+  #help-exam-checklist-result input { flex: none; }
   .help-section { margin: 12px 0; scroll-margin-top: 20px; }
   .help-section h2 { margin: 0 0 12px; }
   .help-section h2:focus-visible { outline: 2px solid var(--blue); }
@@ -7536,17 +7597,17 @@ var TS = (function () {
     {
       id: "sta301", title: "Start here for your STA301 final (Dec 10)",
       question: "How do I study for the STA301 final?",
-      links: [["Tutor Home","tutor"],["R lab","tutor/rlab"],["Exam notes","tutor-print"],["Mock final","tutor/exam"]],
+      links: [["Tutor Home","tutor"],["R lab","tutor/rlab"],["Exam notes","tutor-print"],["Mock final","tutor/exam"],["Decision Journal","decisions"]],
       steps: [
         "Open Tutor Home, select STA301, and click Placement test. Finish the questions so the Tutor can estimate where to start.",
         "Return to Tutor Home and find the Final in N days card near the top. It previews the skills and time for today.",
         "Click Start today’s session and work through the skills in order. Change your daily minutes on Home if you have more or less study time.",
-        "Open R lab and click Start R exam drill once R is ready. Submit your code, then answer the interpretation prompt when one appears.",
+        "Open R lab and click Start R exam drill once R and dplyr are ready. The drill is timed. Submit your code, then answer the interpretation prompt when one appears. The first visit downloads the browser runtime and course packages.",
         "Open Exam notes, choose the length and ordering you want, then click Print. Use your browser’s print dialog for paper or a PDF.",
-        "Open Tutor → Exam, choose your question count and time, and click Start exam. After submitting, use the item analysis to pick what to review next."
+        "Open Tutor → Exam and click Start exam. New STA301 sets started Dec 7–10 mix computation, interpretation, and R questions. Skill selection weighs exam coverage and forgetting risk. Review the item analysis when you finish."
       ],
       notes: [
-        "This sequence works without an AI key. R lab downloads its browser runtime and packages."
+        "Before exam day, open the checklist below. After the exam, open Decision Journal and choose Reflect on STA301 final to save an outcome review, even while you wait for your score."
       ]
     },
     {
@@ -7568,12 +7629,12 @@ var TS = (function () {
       links: [["Open Tutor","tutor"],["Open Exam notes","tutor-print"]],
       steps: [
         "Use Learn for worked examples and Practice for questions that adapt to your answers.",
-        "Open Review for due material or Weak spots to see what to prioritize.",
+        "Open Review for due material or Weak spots to find the skills with the most exam points at risk and jump to a recap or practice.",
         "Use Graph lab and Formula sheet for visual and formula references."
       ],
       notes: [
         "Tutor uses its built-in course material, your saved attempts, and material you add under Material. Built-in STA301 lessons, practice, planning, and print work without an AI key. AI generation for other topics uses ANTHROPIC_KEY. Add only material you’re comfortable storing in your dashboard and using with Anthropic when requesting AI help.",
-        "Readiness scores estimate performance from your work in Tutor. The mock final draws from the practice system."
+        "Readiness scores estimate performance from your work in Tutor. Exam notes reuse recently generated editions when cached. Use Print to save a PDF or make a paper copy."
       ]
     },
     {
@@ -7614,20 +7675,20 @@ var TS = (function () {
       ],
       notes: [
         "The lab uses records you enter and completed runs posted by your own scripts. The optional assistant sends saved project and experiment evidence to Anthropic and needs ANTHROPIC_KEY. Recording, comparing, and integrity checks work without it.",
-        "Run Python and SQL in your own environment. Keep large artifacts there and record their paths or links. Integrity warnings flag items for review."
+        "Run Python and SQL in your own environment. Keep large artifacts there and record their paths or links. For GitHub, set GITHUB_TOKEN in API Hub → Secrets, save one project repository and the experiment’s commit SHA, then click Check GitHub commit on the run. A repository-relative source file in the experiment artifacts enables comparison with the GitHub default branch."
       ]
     },
     {
       id: "decisions", title: "Decision Journal",
       question: "How do I record a decision and see how it turned out?",
-      links: [["Open Decision Journal","decisions"],["Open Analytics","decisions/analytics"]],
+      links: [["Open Decision Journal","decisions"],["Open Analytics","decisions/analytics"],["Failed assumptions","decisions/assumptions"]],
       steps: [
         "Click New decision and capture alternatives, assumptions, and a review date.",
         "Add a forecast with a probability. Resolve it with evidence when you know what happened.",
-        "Record the actual outcome and open Analytics to review past decisions and forecast calibration."
+        "Record the actual outcome and open Analytics to review past decisions and forecast calibration. Open Failed assumptions to see what broke across all saved reviews."
       ],
       notes: [
-        "The journal uses choices, forecasts, and outcomes you record. Reviews and analytics work without an API key. AI coach uses ANTHROPIC_KEY and sends relevant saved decision context for analysis."
+        "Use Download Markdown or Download CSV on the Journal to export decisions, forecasts, resolutions, and outcome reviews. The journal uses choices, forecasts, and outcomes you record. Reviews and analytics work without an API key. AI coach uses ANTHROPIC_KEY and sends relevant saved decision context for analysis."
       ]
     },
     {
@@ -7697,7 +7758,8 @@ var TS = (function () {
           (section.links.length ? '<div class="help-links">' + section.links.map(function (link) {
             return '<a href="' + esc('#/os/' + link[1]) + '">' + esc(link[0]) + '</a>';
           }).join('') + '</div>' : '') +
-          section.notes.map(function (note) { return '<p>' + esc(note) + '</p>'; }).join('') + '</section>';
+          section.notes.map(function (note) { return '<p>' + esc(note) + '</p>'; }).join('') +
+          (section.id === 'sta301' ? '<button type="button" class="os-btn" id="help-exam-checklist" aria-controls="help-exam-checklist-result" aria-expanded="false">Exam-day checklist</button><div id="help-exam-checklist-result" hidden></div>' : '') + '</section>';
       }).join('') + '</div></div>';
   }
 
@@ -7715,6 +7777,26 @@ var TS = (function () {
         if (!cards[index].hidden) matches++;
       });
       empty.hidden = matches > 0;
+    });
+    var checklist = root.querySelector('#help-exam-checklist');
+    if (checklist) checklist.addEventListener('click',function () {
+      var result = root.querySelector('#help-exam-checklist-result');
+      result.hidden = !result.hidden;
+      checklist.setAttribute('aria-expanded',String(!result.hidden));
+      if (result.hidden || result.dataset.loaded) return;
+      result.innerHTML = '<p role="status">Loading exam checklist…</p>';
+      OS.act(checklist,function () {
+        return OS.call('tutor.examChecklist',{}).then(function (data) {
+          result.innerHTML = '<ul>' + data.checks.map(function (check) {
+            return '<li><label><input type="checkbox"> ' + esc(check.text) + '</label></li>';
+          }).join('') + '</ul><h3>Suggested time plan</h3><ul>' + data.timePlan.map(function (entry) {
+            return '<li>' + esc(entry.section) + ' · ' + esc(entry.minutes) + ' min</li>';
+          }).join('') + '</ul>';
+          result.dataset.loaded = 'true';
+        }).catch(function (error) {
+          result.innerHTML = '<p role="alert">' + esc(error.message || String(error)) + '</p>';
+        });
+      });
     });
     if (!sections.some(function (section) { return section.id === target; })) return;
     var heading = root.querySelector('#help-' + target);
