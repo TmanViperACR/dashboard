@@ -2784,6 +2784,696 @@ var DecisionUI = (function () {
 </script>
 
 <style>
+  .cr-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:14px}
+  .cr-section{padding:15px;border:1px solid var(--line,#30404e);border-radius:9px;margin:12px 0}
+  .cr-section h2,.cr-section h3{margin:0 0 12px;font-size:1rem}.cr-controls{margin:10px 0}
+  .cr-tree{overflow:auto;border:1px solid var(--line,#30404e);border-radius:8px}
+  .cr-tree svg{display:block;width:100%;min-width:920px}
+  .cr-tree path{fill:none;stroke:#6e859d;stroke-width:1.5}
+  .cr-node rect{fill:#162331;stroke:#647f99}.cr-node text{fill:#eef3f9;font-size:13px;pointer-events:none}
+  .cr-node .cr-state{fill:#c1d2e3;font-size:10px}.cr-node[aria-pressed=true] rect,.cr-node:focus-visible rect{stroke:#8fe6d7;stroke-width:3}
+  .cr-node{cursor:pointer}.cr-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+  .cr-list{padding-left:20px}.cr-list li{margin:6px 0}.cr-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px}
+  .cr-checks label{display:flex;align-items:center;gap:8px;min-height:32px}.cr-checks input[type=checkbox]{width:auto}
+  .cr-section button:focus-visible,.cr-section a:focus-visible{outline:2px solid #8fe6d7;outline-offset:2px}
+  @media(max-width:900px){.cr-layout{grid-template-columns:1fr}}
+</style>
+<script>
+var CRPage = {
+  view: null, skill: 'calculus', scenario: null,
+  when: function (ms) { return ms ? new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(ms) : ''; },
+  panel: function (title, html) { return '<section class="cr-section"><h2>' + esc(title) + '</h2>' + html + '</section>'; },
+  run: function (form, action, args, after) {
+    var btn = form.querySelector('[type=submit]');
+    return OS.act(btn, function () {
+      return OS.call('career.' + action, args).then(function (r) {
+        if (after) after(r);
+        else { OS.ui.close(); OS.invalidate('career.'); }
+      });
+    });
+  },
+  targetForm: function (id) {
+    var t = CRPage.view.targets.find(function (r) { return r.id === id; }) || {};
+    var serialize = function (rows) {
+      return (rows || []).map(function (r) { return [r.title, r.skillId, r.level, r.category, r.source].join(' | '); }).join('\n');
+    };
+    var fields = [
+      ['company','Company','text',true],['position','Position','text',true],['industry','Industry','text'],
+      ['desiredApplication','Desired application date','date'],['desiredStart','Desired start date','date'],
+      ['compensation','Target compensation','text'],['geography','Geographic preferences','text'],
+      ['priority','Priority (1 is highest, 5 is lowest)','number'],['currentQualifications','Current qualifications','textarea']
+    ].map(function (x) { return { name:x[0], label:x[1], type:x[2], required:x[3], value:t[x[0]] }; });
+    ['required','preferred'].forEach(function (name) {
+      fields.push({ name:name, label:name === 'required' ? 'Required qualifications' : 'Preferred qualifications',
+        type:'textarea', value:serialize(t[name]), help:'One per line. Title | skill ID (optional) | level 1–4 | category | source. Enter only verified requirements.' });
+    });
+    var ids = CRPage.view.skills.map(function (s) { return s.id; }).join(', ');
+    OS.ui.modal(t.id ? 'Edit career target' : 'Add career target', '<p class="dim">Skill IDs: ' + esc(ids) + '</p>' +
+      OS.ui.form('cr-target', fields, 'Save target', 'CRPage.saveTarget(this)'));
+    CRPage.editing = t;
+  },
+  saveTarget: function (form) {
+    var a = OS.ui.read(form.id), t = CRPage.editing;
+    a.id = t.id; a.rev = t.rev;
+    ['required','preferred'].forEach(function (k) {
+      a[k] = a[k].split('\n').filter(function (line) { return line.trim(); }).map(function (line) {
+        var p = line.split('|').map(function (x) { return x.trim(); });
+        return { title:p[0], skillId:p[1] || '', level:p[2] ? Number(p[2]) : 3, category:p[3] || '', source:p.slice(4).join(' | ') };
+      });
+    });
+    return CRPage.run(form, 'saveTarget', a);
+  },
+  skillOptions: function (selected) {
+    return '<fieldset class="cr-checks"><legend>Skills</legend>' + CRPage.view.skills.map(function (s) {
+      return '<label><input type="checkbox" name="cr-skill" value="' + esc(s.id) + '"' + (selected && selected.indexOf(s.id) >= 0 ? ' checked' : '') + '>' + esc(s.name) + '</label>';
+    }).join('') + '</fieldset>';
+  },
+  checked: function (form) {
+    return Array.from(form.querySelectorAll('input[name=cr-skill]:checked')).map(function (input) { return input.value; });
+  },
+  evidenceForm: function (skill) {
+    var fields = '<label>Title<input name="title" required maxlength="180"></label><label>Evidence type<select name="type">' +
+      CRPage.view.evidenceTypes.map(function (t) { return '<option>' + esc(t) + '</option>'; }).join('') +
+      '</select></label><label>Date<input name="date" type="date" required></label><label>Source or reference<input name="source" maxlength="450"></label>' +
+      '<label>Notes<textarea name="notes" maxlength="1800"></textarea></label>';
+    OS.ui.modal('Add skill evidence', '<form class="os-form" id="cr-evidence" onsubmit="event.preventDefault();CRPage.saveEvidence(this)">' +
+      fields + CRPage.skillOptions(skill ? [skill] : []) + '<button class="os-btn primary" type="submit">Save evidence</button></form>');
+  },
+  saveEvidence: function (form) {
+    var a = OS.ui.read(form.id); delete a['cr-skill']; a.skillIds = CRPage.checked(form);
+    return CRPage.run(form, 'addEvidence', a);
+  },
+  milestoneForm: function () {
+    var v = CRPage.view;
+    OS.ui.modal('Add milestone', OS.ui.form('cr-milestone', [{ name:'title',label:'Milestone',required:true },
+      { name:'kind',label:'Kind',type:'select',options:v.kinds }, { name:'horizon',label:'Horizon',type:'select',options:v.horizons },
+      { name:'targetId',label:'Career target',type:'select',options:[{value:'',label:'Any pathway'}].concat(v.targets.map(function (t) { return {value:t.id,label:t.company + ' · ' + t.position}; })) },
+      { name:'due',label:'Due date',type:'date' },{ name:'notes',label:'Notes',type:'textarea' }], 'Save milestone',
+      "CRPage.run(this,'saveMilestone',OS.ui.read(this.id))"));
+  },
+  settingsForm: function () {
+    var p = CRPage.view.settings;
+    OS.ui.modal('Roadmap settings', OS.ui.form('cr-settings', [
+      {name:'graduation',label:'Graduation date',type:'date',value:p.graduation},
+      {name:'semesterEnd',label:'This semester ends',type:'date',value:p.semesterEnd},
+      {name:'nextSemesterEnd',label:'Next semester ends',type:'date',value:p.nextSemesterEnd},
+      {name:'hoursPerWeek',label:'Study hours per week (1–80)',type:'number',required:true,value:p.hoursPerWeek || 5}
+    ], 'Save settings', "CRPage.run(this,'saveSettings',OS.ui.read(this.id))"));
+  },
+  selectSkill: function (id) {
+    CRPage.skill = id;
+    document.querySelectorAll('.cr-node').forEach(function (el) { el.setAttribute('aria-pressed', el.dataset.skill === id ? 'true' : 'false'); });
+    var el = document.getElementById('cr-skill-detail');
+    if (el) el.innerHTML = CRPage.skillDetail(CRPage.view);
+  },
+  editSkill: function (add) {
+    var skill = add ? { prereqs:[] } : CRPage.view.skills.find(function (s) { return s.id === CRPage.skill; });
+    CRPage.skillEditing = skill;
+    var fields = [['name','Name'],['description','Explanation','textarea'],['relevance','Career relevance','textarea'],
+      ['resource','Learning resources','textarea'],['project','Project idea','textarea'],['hours','Estimated hours','number'],
+      ['prereqs','Prerequisite IDs, comma separated']].map(function (x) {
+      return { name:x[0],label:x[1],type:x[2],value:x[0] === 'prereqs' ? skill.prereqs.join(', ') : skill[x[0]] };
+    });
+    OS.ui.modal(add ? 'Add a skill' : 'Edit skill reference', OS.ui.form('cr-reference', fields, 'Save reference', 'CRPage.saveSkill(this)'));
+  },
+  saveSkill: function (form) {
+    var skill = CRPage.skillEditing, a = OS.ui.read(form.id);
+    a.id = skill.id; a.rev = skill.rev; a.prereqs = a.prereqs.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    return CRPage.run(form, 'saveSkill', a);
+  },
+  skillDetail: function (v) {
+    var s = v.skills.find(function (r) { return r.id === CRPage.skill; }) || v.skills[0], a = v.assessments[s.id];
+    return CRPage.panel(s.name, OS.ui.badge(a.label, a.level >= 3 ? 'ok' : 'info') +
+      OS.ui.kv({ Explanation:s.description, 'Career relevance':s.relevance, Prerequisites:s.prereqs.map(function (id) {
+        return v.skills.find(function (r) { return r.id === id; }).name;
+      }).join(', '), Resources:s.resource, 'Suggested project':s.project, 'Estimated hours':s.hours, 'Skill ID':s.id }) +
+      '<h3>Supporting evidence</h3>' + (a.evidence.length ? '<ul class="cr-list">' + a.evidence.map(function (e) {
+        return '<li><b>' + esc(e.title) + '</b><br>' + esc([e.type,e.date,e.source].filter(Boolean).join(' · ')) +
+          (e.notes ? '<br>' + esc(e.notes) : '') + '<br><span class="dim">Evidence weight after recency adjustment: ' + e.points + '</span></li>';
+      }).join('') + '</ul>' : OS.ui.empty('Add a project, course, or another record to begin this assessment.')) +
+      '<div class="os-row"><button class="os-btn" onclick="CRPage.evidenceForm(CRPage.skill)">Add evidence</button>' +
+      '<button class="os-btn" onclick="CRPage.editSkill()">Edit skill</button></div>');
+  },
+  tree: function (v) {
+    var points = Object.create(null), counts = [], lookup = Object.fromEntries(v.skills.map(function (s) { return [s.id,s]; }));
+    function depth(id) {
+      var deps = lookup[id].prereqs;
+      return deps.length ? 1 + Math.max.apply(null,deps.map(depth)) : 0;
+    }
+    v.skills.forEach(function (s) {
+      var col = depth(s.id), row = counts[col] || 0;
+      points[s.id] = [16 + col * 202, 16 + row * 66];
+      counts[col] = row + 1;
+    });
+    var paths = '', nodes = '';
+    v.skills.forEach(function (s) {
+      var p = points[s.id], a = v.assessments[s.id];
+      s.prereqs.forEach(function (id) {
+        var q = points[id], mid = (q[0] + 176 + p[0]) / 2;
+        paths += '<path d="M' + (q[0]+176) + ',' + (q[1]+24) + ' H' + mid + ' V' + (p[1]+24) + ' H' + p[0] + '"/>';
+      });
+      var ready = a.level < 3 && s.prereqs.every(function (id) { return v.assessments[id].level >= 2; });
+      var label = a.level >= 3 ? 'Demonstrated' : a.level > 0 ? 'Developing' : ready ? 'Available to start' : 'Prerequisites first';
+      nodes += '<g class="cr-node" role="button" tabindex="0" aria-label="' + esc(s.name + ', ' + label) + '" aria-pressed="' +
+        (CRPage.skill === s.id) + '" data-skill="' + esc(s.id) + '" transform="translate(' + p.join(' ') + ')" onclick="CRPage.selectSkill(this.dataset.skill)"' +
+        ' onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();CRPage.selectSkill(this.dataset.skill)}"><title>' + esc(s.name) +
+        '</title><rect width="176" height="48" rx="7"/><text x="10" y="20">' + esc(s.name.length > 25 ? s.name.slice(0,24) + '…' : s.name) +
+        '</text><text class="cr-state" x="10" y="36">' + esc(label) + '</text></g>';
+    });
+    return '<div class="cr-tree"><svg xmlns="http://www.w3.org/2000/svg" aria-label="Quant skill prerequisites" viewBox="0 0 ' +
+      (counts.length * 202) + ' ' + (Math.max.apply(null,counts.filter(Boolean))*66 + 14) + '">' + paths + nodes + '</svg></div>';
+  },
+  targetHistory: function (id) {
+    OS.ui.modal('Target revision history', '<div id="cr-history-detail" aria-live="polite">' + OS.ui.skeleton() + '</div>');
+    OS.call('career.targetHistory', {id:id}).then(function (rows) {
+      var el = document.getElementById('cr-history-detail');
+      if (!el) return;
+      el.innerHTML = rows.length ? rows.map(function (r) { return '<details><summary>Revision ' + r.snapshot.rev + ' · ' +
+        esc(CRPage.when(r.created)) + '</summary><pre>' + esc(JSON.stringify(r.snapshot,null,2)) + '</pre></details>'; }).join('') :
+        OS.ui.empty('Save an edit to start the revision history.');
+    }).catch(function (err) {
+      var el = document.getElementById('cr-history-detail');
+      if (el) el.textContent = err.message;
+    });
+  },
+  targets: function (v) {
+    if (!v.targets.length) return OS.ui.empty('Add two or more targets to compare the qualifications for each pathway.');
+    var summary = OS.ui.table('cr-compare',v.targets.map(function (t) {
+      return { company:t.company, position:t.position, industry:t.industry, priority:t.priority, application:t.desiredApplication,
+        required:t.readiness.required.met + ' / ' + t.readiness.required.total, preferred:t.readiness.preferred.met + ' / ' + t.readiness.preferred.total };
+    }), [['company','Company'],['position','Position'],['industry','Industry'],['priority','Priority'],['application','Apply by'],
+      ['required','Required met'],['preferred','Preferred met']].map(function (x) { return {key:x[0],label:x[1]}; }));
+    return summary + v.targets.map(function (t) {
+      var reqs = ['required','preferred'].map(function (k) {
+        var rows = t.readiness[k].rows;
+        return '<h3>' + (k === 'required' ? 'Required' : 'Preferred') + ' qualifications</h3>' + (rows.length ?
+          '<ul class="cr-list">' + rows.map(function (r) { return '<li>' + esc(r.title) + ' ' + OS.ui.badge(r.met ? 'Met' : r.attainedLabel,r.met?'ok':'warn') +
+            '<br><span class="dim">' + esc([r.category,r.requiredLabel,r.source].filter(Boolean).join(' · ')) + '</span></li>'; }).join('') + '</ul>' :
+          OS.ui.empty('Add requirements from the job description.'));
+      }).join('');
+      return '<details class="cr-section"><summary>' + esc(t.company + ' · ' + t.position) + '</summary>' +
+        OS.ui.kv({ Industry:t.industry, 'Desired start':t.desiredStart, Compensation:t.compensation, Geography:t.geography,
+          'Current qualifications':t.currentQualifications, 'Readiness by category':t.readiness.categories.map(function (c) {
+            return c.category + ': ' + c.met + ' / ' + c.total;
+          }).join(' · ') }) + reqs + '<div class="os-row"><button class="os-btn" data-id="' + esc(t.id) +
+        '" onclick="CRPage.targetForm(this.dataset.id)">Edit target</button><button class="os-btn" data-id="' + esc(t.id) +
+        '" onclick="CRPage.targetHistory(this.dataset.id)">Revision history</button></div></details>';
+    }).join('');
+  },
+  complete: function (btn) { return OS.act(btn,function () {
+    return OS.call('career.completeMilestone',{id:btn.dataset.id}).then(function () { OS.invalidate('career.'); });
+  }); },
+  roadmap: function (v) {
+    var n = v.milestones.filter(function (m) { return m.status === 'completed'; }).length;
+    return '<p>' + n + ' of ' + v.milestones.length + ' recorded milestones completed. Suggested work recalculates from your evidence and study hours.</p>' +
+      '<div class="cr-steps">' + v.roadmap.map(function (h) { return CRPage.panel(h.name,h.items.length ? '<ul class="cr-list">' +
+        h.items.map(function (m) {
+          return '<li>' + esc(m.title) + '<br><span class="dim">' + esc([m.kind,m.due,m.hours ? m.hours + ' h' : '',m.source,m.note,m.missesApplicationWindow ? 'Extends beyond the application deadline' : ''].filter(Boolean).join(' · ')) +
+            '</span>' + (m.status === 'open' ? '<br><button class="os-btn" data-id="' + esc(m.id) +
+              '" onclick="CRPage.complete(this)">Mark complete</button>' : m.status === 'completed' ? ' ' + OS.ui.badge('Complete','ok') : '') + '</li>';
+        }).join('') + '</ul>' : OS.ui.empty('No work in this horizon.')); }).join('') + '</div>';
+  },
+  simulate: function (form) {
+    var a = OS.ui.read(form.id);
+    delete a['cr-skill']; a.skillIds = CRPage.checked(form);
+    var priority=(a.priority||'').split(',').map(function(s){return s.trim();}).filter(Boolean);delete a.priority;
+    var unknown=priority.filter(function(s){return a.skillIds.indexOf(s)<0;});
+    if(unknown.length){document.getElementById('cr-scenario-result').textContent='Check each skill whose priority you list.';return;}
+    a.skillIds=Array.from(new Set(priority.concat(a.skillIds)));
+    return CRPage.run(form,'scenario',a,function (r) {
+      CRPage.scenario = r;
+      var el = document.getElementById('cr-scenario-result'); if (el) el.innerHTML = CRPage.scenarioResult(r);
+    });
+  },
+  scenarioResult: function (r) {
+    if (!r) return '';
+    return OS.ui.kv({ 'Required coverage':r.before + ' → ' + r.after + ' of ' + r.total,
+      'Preferred coverage':r.preferredBefore + ' → ' + r.preferredAfter, 'Time needed':r.hours + ' h', 'Time available':r.budget + ' h' }) +
+      '<ul class="cr-list">' + r.skills.map(function (s) { return '<li>' + esc(s.name + ' · ' + s.hours + ' h · ' + s.current + ' → ' +
+        s.projected + (s.coveredByBudget ? '' : ' · beyond budget')) + '</li>'; }).join('') + '</ul><h3>Assumptions and trade-offs</h3><ul class="cr-list">' +
+      r.assumptions.concat(r.advantages,r.disadvantages).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+  },
+  scenarioForm: function (v) {
+    if (!v.targets.length) return OS.ui.empty('Add a target to model a pathway.');
+    return '<form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
+      v.targets.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.company + ' · ' + t.position) + '</option>'; }).join('') +
+      '</select></label><label>Hours per week<input name="hoursPerWeek" type="number" min="1" max="80" value="' +
+      esc(v.settings.hoursPerWeek || 5) + '" required></label><label>Weeks available<input type="number" name="weeks" min="1" max="260" value="12" required></label>' +
+      '<label>Earlier cutoff or graduation date (optional)<input type="date" name="cutoff"></label>' + CRPage.skillOptions([]) +
+      '<label>Priority order (optional)<input name="priority" aria-describedby="cr-priority-help"></label><small id="cr-priority-help" class="dim">Enter selected skill IDs in order, separated by commas. Prerequisites still come first.</small>' +
+      '<button class="os-btn primary" type="submit">Calculate coverage</button></form><div id="cr-scenario-result" aria-live="polite">' +
+      CRPage.scenarioResult(CRPage.scenario) + '</div>';
+  }
+};
+OS.register({ id:'career',name:'Career',order:11,render:function (tab) {
+  return OS.ui.view(OS.load('career.dashboard'),function (v) {
+    CRPage.view = v;
+    var nav = '<nav class="os-row cr-controls" aria-label="Career views">' + [
+      ['','Overview'],['pathways','Pathways'],['skills','Skill tree'],['roadmap','Roadmap'],['scenario','Scenarios']
+    ].map(function (r) { return '<a class="os-btn' + ((tab || '') === r[0]?' primary':'') + '" href="#/os/career' + (r[0]?'/'+r[0]:'') + '">' + r[1] + '</a>'; }).join('') + '</nav>';
+    var controls = '<div class="os-row cr-controls"><button class="os-btn primary" onclick="CRPage.targetForm()">Add target</button>' +
+      '<button class="os-btn" onclick="CRPage.evidenceForm()">Add evidence</button><button class="os-btn" onclick="CRPage.milestoneForm()">Add milestone</button>' +
+      '<button class="os-btn" onclick="CRPage.settingsForm()">Roadmap settings</button></div>';
+    if (tab === 'pathways') return nav + controls + CRPage.panel('Compare career pathways',CRPage.targets(v));
+    if (tab === 'skills') return nav + controls + CRPage.panel('Quant skill dependencies',
+      '<p class="dim">Editable reference guide. Assessments give the strongest item in each evidence type full credit for 12 months, then subtract one point after 12 months and two after 24 (minimum one). Thresholds are 0, 1, 2, 4 and 7 points. Advanced requires two types.</p>' +
+      '<div class="os-row cr-controls"><button class="os-btn" onclick="CRPage.editSkill(true)">Add skill</button></div>' + CRPage.tree(v)) + '<div id="cr-skill-detail">' + CRPage.skillDetail(v) + '</div>';
+    if (tab === 'roadmap') return nav + controls + CRPage.panel('Roadmap by horizon',CRPage.roadmap(v));
+    if (tab === 'scenario') return nav + CRPage.panel('Qualification scenario',CRPage.scenarioForm(v));
+    var errors = v.errors.map(function (e) { return '<p class="os-err">' + esc(e) + '</p>'; }).join('');
+    var next = v.roadmap[0].items.filter(function (m) { return m.status !== 'completed'; });
+    var list = function (rows, empty) { return rows.length ? '<ul class="cr-list">' + rows.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : OS.ui.empty(empty); };
+    return nav + controls + errors + '<div class="cr-layout"><div>' +
+      CRPage.panel('Readiness across targets',CRPage.targets(v)) + CRPage.panel('Internship application progress', OS.ui.table('cr-apps',v.applications,[
+        {key:'title',label:'Company'},{key:'sub',label:'Position'},{key:'stage',label:'Stage'}
+      ],{empty:'No internship applications have been recorded.'})) + '</div><div>' +
+      CRPage.panel('Next actions',list(next.map(function (m) { return m.title; }),'Add a milestone or target with a deadline.')) +
+      CRPage.panel('Recruiting deadline calendar',list(v.deadlines.map(function (d) { return CRPage.when(d.at) + ' · ' + d.title; }),
+        'No recruiting deadlines were recognized in the dashboard calendar.')) +
+      CRPage.panel('Qualification history',list(v.history.flatMap(function (h) { return h.changes.map(function (c) {
+        return CRPage.when(h.created) + ' · ' + c.id + ': ' + v.levels[c.before] + ' → ' + v.levels[c.after];
+      }); }).slice(0,12),'Add skill evidence to track changes in proficiency.')) + '</div></div>';
+  });
+}});
+OS.command({id:'career.open',title:'Open career roadmap',group:'Navigation',keywords:'skills pathway recruiting',level:'read',
+  run:function () { location.hash='#/os/career/roadmap'; }});
+OS.command({id:'career.milestone',title:'Add a career milestone',group:'Actions',keywords:'career roadmap',level:'internal',
+  run:function () { location.hash='#/os/career/roadmap'; OS.call('career.dashboard').then(function (data) { CRPage.view=data; CRPage.milestoneForm(); }); }});
+</script>
+
+<style>
+  .au-panel{margin:12px 0;padding:15px;border:1px solid var(--line,#30404e);border-radius:9px}
+  .au-panel h2,.au-panel h3{font-size:1rem;margin:0 0 12px}
+  .au-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,285px);gap:12px}
+  .au-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:9px 0}
+  .au-tools input,.au-tools select{max-width:100%}.au-tools .os-btn,.au-panel .os-btn{min-height:36px}
+  .au-viewport{overflow:hidden;background:#101a26;border:1px solid #46586b;border-radius:8px;position:relative}
+  .au-viewport svg{display:block;width:100%;height:430px;touch-action:none;cursor:grab}
+  .au-viewport svg:focus-visible,.au-node:focus-visible rect{outline:none;stroke:#9ce9d8;stroke-width:3}
+  .au-node{cursor:move}.au-node rect{fill:#192a3b;stroke:#728ba4;stroke-width:1.4}
+  .au-node[data-selected=true] rect{stroke:#9ce9d8;stroke-width:2.5}.au-node text{fill:#f1f5f9;pointer-events:none;font-size:13px}
+  .au-node .au-caption{font-size:11px;fill:#bad0e5}.au-port{fill:#a6e5da;stroke:#09272b;stroke-width:2;cursor:crosshair}
+  .au-port[data-edge=error]{fill:#efb2b2}.au-edge{fill:none;stroke:#8daec9;stroke-width:1.7;pointer-events:none}
+  .au-edge[data-edge=error]{stroke:#cd9292;stroke-dasharray:5 4}.au-node[data-connect=true] .au-port[data-input]{stroke:#effdf9;stroke-width:3}
+  .au-inspector textarea{min-height:75px}.au-inspector label{display:block}
+  .au-item{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line,#30404e)}
+  .au-templates{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
+  .au-panel pre{max-height:340px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+  .au-panel :focus-visible{outline:2px solid #9ce9d8;outline-offset:2px}
+  @media(max-width:850px){.au-editor{grid-template-columns:1fr}.au-viewport svg{height:330px}}
+</style>
+<script>
+var AUPage = {
+  data:null, current:null, editor:null, generation:null, selecting:null, drag:null, view:{x:0,y:0,z:1},
+  call:function (name,args) { return OS.call('automation.' + name,args); },
+  section:function (title,html) { return '<section class="au-panel"><h2>' + esc(title) + '</h2>' + html + '</section>'; },
+  clone:function (x) { return JSON.parse(JSON.stringify(x)); },
+  label:function (s) { return s.replace(/[_.]/g,' ').replace(/^./,function(c){return c.toUpperCase();}); },
+  notify:function (s, warning) {
+    var el = document.getElementById('au-message');
+    if (el) { el.textContent = s || ''; el.className = warning ? 'os-err' : 'dim'; }
+  },
+  empty:function () { return {name:'',graph:{nodes:[{id:'trigger',type:'trigger',label:'Start',x:44,y:70,config:{trigger:'manual'}}],edges:[]}}; },
+  open:function (w, saved) {
+    AUPage.editor = AUPage.clone(w); AUPage.current = saved || '';
+    AUPage.selecting = w.graph.nodes[0] && w.graph.nodes[0].id;
+    AUPage.connecting = null; AUPage.view={x:0,y:0,z:1};
+    AUPage.dirty = false;
+  },
+  find:function (id) { return AUPage.editor.graph.nodes.find(function (n) { return n.id === id; }); },
+  nav:function (tab) {
+    return '<nav class="au-tools" aria-label="Automation views">' + [['','Workflows'],['editor','Editor'],['templates','Templates'],
+      ['history','Execution history'],['notifications','Notifications'],['records','Tasks and reports']].map(function (item) {
+      return '<a class="os-btn' + ((tab || '') === item[0]?' primary':'') + '" href="#/os/automation' + (item[0]?'/'+item[0]:'') + '">' + item[1] + '</a>';
+    }).join('') + '</nav>';
+  },
+  start:function () {
+    AUPage.generation = null; AUPage.open(AUPage.empty()); location.hash='#/os/automation/editor'; OS.rerender();
+  },
+  template:function (i) {
+    AUPage.generation = null; AUPage.open(AUPage.templates[i]); AUPage.dirty=true;
+    location.hash='#/os/automation/editor'; OS.rerender();
+  },
+  configDefaults:function (type) {
+    return {trigger:{trigger:'manual'},action:{action:'task.create'},condition:{path:'$',operator:'exists'},
+      ai:{task:'summarize'},transform:{operation:'pick',path:'$'},delay:{minutes:5},loop:{path:'$',limit:10},
+      filter:{path:'$',field:'$',operator:'exists'},approval:{},http:{method:'GET'},notification:{},error:{}}[type];
+  },
+  schema:function (node) {
+    var data=AUPage.data, c=node.config;
+    return Object.assign({},data.nodes[node.type],node.type==='trigger' ? data.triggers[c.trigger] :
+      node.type==='action' ? data.actions[c.action] : {});
+  },
+  formFields:function (node) {
+    var cat=AUPage.data, fields=AUPage.schema(node);
+    return '<label>Node label<input id="os-f-au-node-label" name="label" maxlength="100" value="' + esc(node.label || '') + '"></label>' +
+      Object.keys(fields).map(function (k) {
+        var type=fields[k], val=node.config[k], options=cat.enums[type], field, helper='';
+        if (type==='triggerType') options=Object.keys(cat.triggers);
+        if (type==='actionType') options=Object.keys(cat.actions);
+        if (type==='dateTime') helper='Use an ISO time with an offset, such as 2026-12-15T14:00:00-06:00.';
+        if (type==='path') helper='Use a dotted input path or $ for the whole input.';
+        if (type==='secret') helper='Optional API Hub secret name. Leave blank for a public request.';
+        if (type==='key' && k==='name') options=cat.scripts;
+        if (k==='workflowId') helper='Use the ID of an active manual workflow. Each input item queues a separate execution.';
+        if (options) {
+          field='<select id="os-f-au-node-' + k + '" name="' + k + '" onchange="AUPage.field(this)"><option value="">Choose</option>' + options.map(function (e) {
+            return '<option value="' + esc(e) + '"' + (e===val?' selected':'') + '>' + esc(AUPage.label(e)) + '</option>';
+          }).join('') + '</select>';
+        } else if (['json','long'].includes(type) || k==='body') {
+          field='<textarea id="os-f-au-node-' + k + '" name="' + k + '">' + esc(type==='json' ? (val ? JSON.stringify(val,null,2) : '{}') : (val || '')) + '</textarea>';
+        } else {
+          field='<input id="os-f-au-node-' + k + '" name="' + k + '" type="' + (['minutes','days','limit'].includes(type)?'number':type==='clock'?'time':'text') +
+            '" value="' + esc(val==null?'':val) + '">';
+        }
+        return '<label>' + esc(AUPage.label(k)) + field + (helper ? '<small class="dim">' + esc(helper) + '</small>' : '') + '</label>';
+      }).join('');
+  },
+  readInspector:function () {
+    var form=document.getElementById('au-inspector-form'), node=AUPage.find(AUPage.selecting);
+    if (!form || !node) return true;
+    var cfg={}, schema=AUPage.schema(node);
+    for (var k of Object.keys(schema)) {
+      var value=form.elements[k].value, kind=schema[k];
+      if (kind==='json') { try { value=JSON.parse(value); } catch (e) { AUPage.notify(AUPage.label(k) + ' must be valid JSON.',true);return false; } }
+      if (['minutes','days','limit'].includes(kind)) value=value===''?null:Number(value);
+      cfg[k]=value;
+    }
+    if (JSON.stringify(node.config)!==JSON.stringify(cfg) || node.label!==form.elements.label.value.trim()) AUPage.dirty=true;
+    node.label=form.elements.label.value.trim();node.config=cfg;
+    return true;
+  },
+  field:function (input) {
+    if (!AUPage.readInspector()) return;
+    if (input.name==='trigger' || input.name==='action') {
+      var node=AUPage.find(AUPage.selecting), next={}; next[input.name]=input.value;
+      node.config=next; AUPage.dirty=true; AUPage.drawInspector(); AUPage.draw();
+      var form=document.getElementById('au-inspector-form'); if(form && form.elements[input.name])form.elements[input.name].focus();
+    }
+  },
+  choose:function (id) {
+    if (!AUPage.readInspector()) return;
+    AUPage.selecting=id;AUPage.drawInspector(); AUPage.draw();
+    var target=Array.from(document.querySelectorAll('.au-node')).find(function(el){return el.dataset.node===id;});
+    if(target)target.focus();
+  },
+  add:function () {
+    if (!AUPage.readInspector()) return;
+    var type=document.getElementById('au-type').value, graph=AUPage.editor.graph;
+    if(graph.nodes.length>=24){AUPage.notify('A workflow supports up to 24 nodes.',true);return;}
+    var id='n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6);
+    var i=graph.nodes.length;
+    graph.nodes.push({id:id,type:type,label:AUPage.label(type),x:44+(i%4)*170-AUPage.view.x,y:68+Math.floor(i/4)*104-AUPage.view.y,
+      config:AUPage.configDefaults(type)});
+    AUPage.selecting=id;AUPage.dirty=true;AUPage.drawInspector();AUPage.draw();
+  },
+  duplicate:function () {
+    if (!AUPage.readInspector()) return;
+    var n=AUPage.find(AUPage.selecting), graph=AUPage.editor.graph;
+    if(!n || n.type==='trigger')return;
+    if(graph.nodes.length>=24){AUPage.notify('A workflow supports up to 24 nodes.',true);return;}
+    var d=AUPage.clone(n);d.id='n-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,6);
+    d.x+=35;d.y+=65;d.label=(d.label+' copy').slice(0,100);graph.nodes.push(d);
+    AUPage.selecting=d.id;AUPage.dirty=true;AUPage.drawInspector();AUPage.draw();
+  },
+  remove:function () {
+    var graph=AUPage.editor.graph,n=AUPage.find(AUPage.selecting);
+    if(!n||n.type==='trigger')return;
+    graph.edges=graph.edges.filter(function(e){return e.from!==n.id&&e.to!==n.id;});graph.nodes=graph.nodes.filter(function(x){return x.id!==n.id;});
+    AUPage.selecting=graph.nodes[0].id;AUPage.connecting=null;AUPage.dirty=true;AUPage.drawInspector();AUPage.draw();
+  },
+  connect:function (from,to,port) {
+    var graph=AUPage.editor.graph;
+    if (from===to || !from || !to || graph.edges.some(function(e){return e.from===from&&e.to===to&&(e.port||'next')===port;})) {
+      AUPage.notify('Choose two different nodes and a new connection.',true);return;
+    }
+    graph.edges.push({from:from,to:to,port:port});AUPage.connecting=null;AUPage.dirty=true;
+    AUPage.notify('Connected ' + AUPage.find(from).label + ' to ' + AUPage.find(to).label + '.');AUPage.drawInspector();AUPage.draw();
+  },
+  disconnect:function (i) {
+    if(!AUPage.readInspector())return;
+    AUPage.editor.graph.edges.splice(i,1);AUPage.dirty=true;AUPage.drawInspector();AUPage.draw();
+  },
+  drawInspector:function () {
+    var root=document.getElementById('au-inspector'),node=AUPage.find(AUPage.selecting);
+    if(!root||!node)return;
+    var g=AUPage.editor.graph,ports=(node.type==='condition'?['yes','no']:['next']).concat(['error']);
+    root.innerHTML='<h3>Configure node</h3><form class="os-form" id="au-inspector-form" onsubmit="event.preventDefault();AUPage.applyInspector()">' +
+      AUPage.formFields(node) + '<button class="os-btn" type="submit">Apply node edits</button></form>' +
+      (node.type==='trigger'?'':'<div class="au-tools"><button class="os-btn" onclick="AUPage.duplicate()">Duplicate</button><button class="os-btn" onclick="AUPage.remove()">Delete</button></div>') +
+      '<div class="os-form"><label>Output port<select id="au-port">' + ports.map(function(p){return '<option>'+p+'</option>';}).join('') +
+      '</select></label><label>Connect to<select id="au-connect-to"><option value="">Choose node</option>' + g.nodes.filter(function(n){return n.id!==node.id&&n.type!=='trigger';}).map(function(n){
+        return '<option value="' + esc(n.id) + '">'+esc(n.label||n.type)+'</option>';
+      }).join('') + '</select></label><button class="os-btn" onclick="AUPage.connectSelected()">Connect nodes</button></div>' +
+      g.edges.map(function (e,i) {
+        if(e.from!==node.id&&e.to!==node.id)return '';
+        return '<div class="au-item"><span>'+esc((AUPage.find(e.from).label||e.from)+' → '+(AUPage.find(e.to).label||e.to)+' · '+(e.port||'next')) +
+          '</span><button class="os-btn" onclick="AUPage.disconnect('+i+')">Remove connection</button></div>';
+      }).join('');
+  },
+  applyInspector:function () {
+    if(AUPage.readInspector()){AUPage.draw();AUPage.notify('Node edits applied to this draft. Save workflow to keep them.');}
+  },
+  connectSelected:function () {
+    if(AUPage.readInspector())AUPage.connect(AUPage.selecting,document.getElementById('au-connect-to').value,document.getElementById('au-port').value);
+  },
+  portY:function (node,port) { return port==='error' ? 51 : port==='no' ? 34 : node.type==='condition' ? 16 : 25; },
+  draw:function () {
+    var layer=document.getElementById('au-svg-layer');if(!layer)return;
+    var v=AUPage.view,g=AUPage.editor.graph;
+    layer.setAttribute('transform','translate('+v.x+' '+v.y+') scale('+v.z+')');
+    layer.innerHTML=g.edges.map(function(e){
+      var a=AUPage.find(e.from),b=AUPage.find(e.to),p=e.port||'next';
+      var x=a.x+148,y=a.y+AUPage.portY(a,p),kx=b.x,ky=b.y+26,d=Math.max(36,Math.abs(kx-x)/2);
+      return '<path class="au-edge" data-edge="'+esc(p)+'" marker-end="url(#au-arrow)" d="M'+x+','+y+' C'+(x+d)+','+y+' '+(kx-d)+','+ky+' '+kx+','+ky+'"/>';
+    }).join('') + g.nodes.map(function(n){
+      var selected=n.id===AUPage.selecting, ports=(n.type==='condition'?['yes','no']:['next']).concat(['error']);
+      return '<g class="au-node" data-node="'+esc(n.id)+'" data-selected="'+selected+'" data-connect="'+!!AUPage.connecting+'" tabindex="0" role="button" aria-label="'+esc(n.label||n.type)+
+        '" aria-pressed="'+selected+'" transform="translate('+n.x+' '+n.y+')"><title>'+esc(n.label||n.type)+'</title><rect width="148" height="63" rx="8"/>' +
+        '<text x="12" y="24">'+esc((n.label||n.type).slice(0,21))+'</text><text class="au-caption" x="12" y="43">'+esc(AUPage.label(n.type))+'</text>' +
+        (n.type==='trigger'?'':'<circle class="au-port" data-input="1" cx="0" cy="26" r="8"><title>Input</title></circle>') +
+        ports.map(function(p){return '<circle class="au-port" data-edge="'+p+'" cx="148" cy="'+AUPage.portY(n,p)+'" r="8"><title>'+p+' output</title></circle>';}).join('') + '</g>';
+    }).join('');
+  },
+  pointer:function (ev) {
+    var svg=ev.currentTarget, root=ev.target.closest('.au-node'), port=ev.target.dataset.edge;
+    if(ev.button!==0)return;
+    if(root && port){
+      if(!AUPage.readInspector())return;
+      AUPage.connecting={from:root.dataset.node,port:port};AUPage.notify('Select the input port of the destination node.');AUPage.draw();return;
+    }
+    if(root && ev.target.dataset.input && AUPage.connecting){
+      AUPage.connect(AUPage.connecting.from,root.dataset.node,AUPage.connecting.port);return;
+    }
+    var n=root&&AUPage.find(root.dataset.node);
+    if(root){
+      if(!AUPage.readInspector())return;
+      AUPage.selecting=n.id;AUPage.drawInspector();
+    }
+    svg.setPointerCapture(ev.pointerId);
+    var matrix=svg.getScreenCTM(), ratio=matrix && matrix.a ? 1 / matrix.a : 1;
+    AUPage.drag={id:n&&n.id,px:ev.clientX,py:ev.clientY,x:n?n.x:AUPage.view.x,y:n?n.y:AUPage.view.y,ratio:ratio};
+    AUPage.draw();
+  },
+  move:function (ev) {
+    var d=AUPage.drag;if(!d)return;
+    var dx=(ev.clientX-d.px)*d.ratio,dy=(ev.clientY-d.py)*d.ratio,v=AUPage.view;
+    if(d.id){var n=AUPage.find(d.id);n.x=Math.round(d.x+dx/v.z);n.y=Math.round(d.y+dy/v.z);AUPage.dirty=true;}
+    else {v.x=d.x+dx;v.y=d.y+dy;}AUPage.draw();
+  },
+  graphKey:function (ev) {
+    var el=ev.target.closest('.au-node'), n=el && AUPage.find(el.dataset.node);
+    if(n&&(ev.key===' '||ev.key==='Enter')){ev.preventDefault();AUPage.choose(n.id);return;}
+    var shift={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[ev.key];
+    if(shift){
+      ev.preventDefault();
+      if(n){n.x+=shift[0]*16;n.y+=shift[1]*16;AUPage.dirty=true;}
+      else {AUPage.view.x+=shift[0]*40;AUPage.view.y+=shift[1]*40;}
+      AUPage.draw();
+      if(n){var k=Array.from(document.querySelectorAll('.au-node')).find(function(x){return x.dataset.node===n.id;});if(k)k.focus();}
+    }
+    if(ev.key==='Escape'){AUPage.connecting=null;AUPage.draw();}
+  },
+  zoom:function (delta){AUPage.view.z=Math.min(2.3,Math.max(0.45,AUPage.view.z+delta));AUPage.draw();},
+  graphUI:function () {
+    var w=AUPage.editor, gen=AUPage.generation, options=Object.keys(AUPage.data.nodes).filter(function(k){return k!=='trigger';}).map(function(k){
+      return '<option value="'+k+'">'+esc(AUPage.label(k))+'</option>';
+    }).join('');
+    return '<div class="au-panel"><div class="au-tools"><label>Workflow name <input id="os-f-au-name" value="'+esc(w.name||'')+'" maxlength="130" ' +
+      'oninput="AUPage.editor.name=this.value;AUPage.dirty=true"></label>'+OS.ui.badge(w.status||'draft','info')+
+      '<button class="os-btn" onclick="AUPage.validate(this)">Validate</button><button class="os-btn primary" onclick="AUPage.save(this)">Save workflow</button></div>'+
+      (gen?'<p>'+esc(gen.explanation||'')+'</p><p class="dim">'+esc(gen.permissions.join(' · ') || 'No additional permissions listed.')+'</p>':'')+
+      '<p id="au-message" class="dim" aria-live="polite"></p><div class="au-editor"><div><div class="au-tools"><label>Node type <select id="au-type">'+options+'</select></label>'+
+      '<button class="os-btn" onclick="AUPage.add()">Add node</button><button class="os-btn" onclick="AUPage.zoom(.15)" aria-label="Zoom in">+</button>'+
+      '<button class="os-btn" onclick="AUPage.zoom(-.15)" aria-label="Zoom out">−</button>'+
+      '<button class="os-btn" onclick="AUPage.view={x:0,y:0,z:1};AUPage.draw()">Reset view</button></div>'+
+      '<div class="au-viewport"><svg tabindex="0" viewBox="0 0 820 430" preserveAspectRatio="xMinYMin slice" aria-label="Workflow graph"'+
+      ' onpointerdown="AUPage.pointer(event)" onpointermove="AUPage.move(event)" onpointerup="AUPage.drag=null" onpointercancel="AUPage.drag=null" onkeydown="AUPage.graphKey(event)">'+
+      '<defs><pattern id="au-grid" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1" fill="#465b70"/></pattern>'+
+      '<marker id="au-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 Z" fill="#a7bacb"/></marker></defs>'+
+      '<rect width="100%" height="100%" fill="url(#au-grid)"/><g id="au-svg-layer"></g></svg></div>'+
+      '<p class="dim">Drag nodes to move them, drag the background to pan, or use arrow keys. Select an output and then an input to connect nodes.</p></div>'+
+      '<section id="au-inspector" class="au-inspector" aria-label="Node settings"></section></div>'+
+      (w.id?'<div class="au-tools"><button class="os-btn" onclick="AUPage.runForm(\'test\')">Test run</button><button class="os-btn" onclick="AUPage.runForm(\'dry-run\')">Dry run</button>'+
+        '<button class="os-btn" onclick="AUPage.runForm(\'live\')">Live run</button><button class="os-btn" onclick="AUPage.status(this,\'active\')">Request activation</button>'+
+        '<button class="os-btn" onclick="AUPage.status(this,\'paused\')">Pause</button><button class="os-btn" onclick="AUPage.status(this,\'disabled\')">Disable</button>'+
+        '<button class="os-btn" onclick="AUPage.versions()">Version history</button></div>':'')+'</div>';
+  },
+  perform:function (btn, fn) {
+    btn.disabled=true;
+    return Promise.resolve().then(fn).catch(function(e){AUPage.notify(String(e.message||e),true);}).finally(function(){btn.disabled=false;});
+  },
+  validate:function (btn) {
+    if(!AUPage.readInspector())return;
+    AUPage.perform(btn,function(){return AUPage.call('validate',{graph:AUPage.editor.graph}).then(function(){AUPage.notify('Workflow graph is valid.');});});
+  },
+  save:function (btn) {
+    if(!AUPage.readInspector())return;
+    AUPage.perform(btn,function(){
+      var w=AUPage.editor;
+      return AUPage.call('save',{id:w.id,rev:w.rev,name:w.name,graph:w.graph}).then(function(r){
+        AUPage.open(Object.assign({},r,{graph:w.graph}),r.id);OS.invalidate('automation.');
+        location.hash='#/os/automation/editor/'+encodeURIComponent(r.id);OS.rerender();
+      });
+    });
+  },
+  status:function (btn,status) {
+    if(!AUPage.readInspector())return;
+    if(AUPage.dirty&&status==='active'){AUPage.notify('Save the draft before requesting activation.',true);return;}
+    AUPage.perform(btn,function(){return AUPage.call('setStatus',{id:AUPage.editor.id,status:status}).then(function(r){
+      if(status==='active'){AUPage.notify('Approval requested. Review the saved version in Personal OS approvals.');AUPage.approvals();}
+      else{AUPage.editor.status=r.status;AUPage.editor.rev=r.rev;OS.invalidate('automation.');AUPage.notify('Workflow '+r.status+'.');}
+    });});
+  },
+  runForm:function (mode) {
+    if(!AUPage.readInspector())return;
+    if(AUPage.dirty){AUPage.notify('Save graph edits before running a saved version.',true);return;}
+    AUPage.requestId='run-'+Date.now().toString(36)+'-'+Math.random().toString(36).slice(2);
+    OS.ui.modal(mode==='live'?'Run saved workflow':mode==='test'?'Test saved workflow':'Dry-run saved workflow',
+      '<p class="dim">'+(mode==='live'?'This runs the saved version. External actions still wait for individual approval.':'This records execution without writes, AI calls, or external requests.')+'</p>'+
+      OS.ui.form('au-run',[{name:'input',label:'Test or trigger input (JSON)',type:'textarea',value:'{}'}],
+        mode==='live'?'Queue live run':'Queue '+mode,"AUPage.run(this,'"+mode+"')"));
+  },
+  run:function (form,mode) {
+    var input,t=form.querySelector('[type=submit]');
+    try{input=JSON.parse(OS.ui.read(form.id).input||'{}');}
+    catch(e){t.insertAdjacentHTML('afterend','<p class="os-err">Enter valid JSON input.</p>');return;}
+    return OS.act(t,function(){return AUPage.call('run',{id:AUPage.editor.id,mode:mode,requestId:AUPage.requestId,input:input}).then(function(r){
+      OS.ui.close();OS.invalidate('automation.history');location.hash='#/os/automation/execution/'+encodeURIComponent(r.id);
+    });});
+  },
+  approvals:function () {
+    OS.ui.modal('Automation approvals','<div id="au-approvals" aria-live="polite">'+OS.ui.skeleton()+'</div>');
+    OS.call('core.approvals').then(function(rows){
+      var root=document.getElementById('au-approvals');if(!root)return;
+      var pending=rows.filter(function(r){return r.kind.indexOf('automation.')===0&&r.status==='pending';});
+      root.innerHTML=pending.length?pending.map(function(r){return '<div class="au-panel"><pre>'+esc(r.payload&&r.payload.details||r.summary)+'</pre><div class="os-row">'+
+        '<button class="os-btn primary" data-id="'+esc(r.id)+'" onclick="AUPage.approve(this,true)">Approve</button>'+
+        '<button class="os-btn" data-id="'+esc(r.id)+'" onclick="AUPage.approve(this,false)">Reject</button></div></div>';}).join(''):OS.ui.empty('No pending automation approvals.');
+    }).catch(function(err){var el=document.getElementById('au-approvals');if(el)el.textContent=err.message;});
+  },
+  approve:function (btn, approve) {
+    return OS.act(btn,function(){return OS.call('core.approve',{id:btn.dataset.id,approve:approve}).then(function(r){
+      if(r.status==='failed')throw new Error(r.error||'Approved action failed');
+      OS.invalidate('automation.');AUPage.current=null;AUPage.approvals();
+    });});
+  },
+  versions:function () {
+    OS.ui.modal('Workflow versions','<div id="au-versions">'+OS.ui.skeleton()+'</div>');
+    AUPage.call('versions',{id:AUPage.editor.id}).then(function(rows){
+      var el=document.getElementById('au-versions');if(!el)return;
+      el.innerHTML=rows.map(function(r){return '<div class="au-item"><span>'+esc(r.name+' · '+r.id+' · '+OS.ui.when(r.created))+
+        '</span><button class="os-btn" data-id="'+esc(r.id)+'" onclick="AUPage.restore(this)">Open as draft</button></div>';}).join('');
+    }).catch(function(e){var el=document.getElementById('au-versions');if(el)el.textContent=e.message;});
+  },
+  restore:function (btn) {
+    return OS.act(btn,function(){return AUPage.call('version',{id:AUPage.editor.id,versionId:btn.dataset.id}).then(function(r){
+      AUPage.editor.graph=AUPage.clone(r.graph);AUPage.editor.name=r.name;AUPage.dirty=true;AUPage.selecting=r.graph.nodes[0].id;OS.ui.close();OS.rerender();
+    });});
+  },
+  generate:function () {
+    OS.ui.modal('Generate a workflow draft', OS.ui.form('au-ai', [{name:'prompt',label:'Describe the workflow',type:'textarea',required:true}],
+      'Generate draft','AUPage.ask(this)') + '<p id="au-ai-status" aria-live="polite"></p>');
+  },
+  ask:function (form) {
+    return OS.act(form.querySelector('[type=submit]'),function(){return AUPage.call('generate',OS.ui.read(form.id)).then(function(r){
+      if(r.setup||r.error){document.getElementById('au-ai-status').textContent=r.setup||r.error;return;}
+      AUPage.open(r);AUPage.generation=r;AUPage.dirty=true;OS.ui.close();location.hash='#/os/automation/editor';OS.rerender();
+    });});
+  },
+  refresh:function (btn) {
+    return OS.act(btn,function(){return OS.call('core.tick').then(function(){OS.invalidate('automation.');});});
+  },
+  list:function () {
+    return OS.ui.view(OS.load('automation.list'),function(rows){
+      return rows.length?rows.map(function(r){return '<div class="au-item"><span><b>'+esc(r.name)+'</b> '+OS.ui.badge(r.status,r.status==='active'?'ok':'info')+
+        '<br><span class="dim">'+esc(r.id)+' · '+esc(r.versionId)+'</span></span><a class="os-btn" href="#/os/automation/editor/'+encodeURIComponent(r.id)+'">Open workflow</a></div>';}).join(''):
+        OS.ui.empty('Create a workflow or start from a template.');
+    });
+  },
+  logs:function (id) {
+    return OS.ui.view(OS.load('automation.execution',{id:id}),function(r){
+      return OS.ui.kv({Status:r.status,Execution:r.id,Version:r.versionId,Mode:r.mode,Started:OS.ui.when(r.startedAt),Ended:OS.ui.when(r.endedAt),
+        'Duration (ms)':r.ms,'API calls':r.apiCalls,'Estimated AI cost (USD)':r.costUsd})+
+        (r.nodes.length?r.nodes.map(function(n){return '<details class="au-panel"><summary>'+esc(n.label+' · '+n.status)+'</summary>'+
+          OS.ui.kv({Node:n.nodeId,Attempts:n.attempts,Started:OS.ui.when(n.startedAt),Ended:OS.ui.when(n.endedAt),'Duration (ms)':n.ms,
+          Error:n.error,Approval:n.approvalId,'API calls':n.apiCalls,'Estimated AI cost (USD)':n.costUsd})+
+          (n.output==null?'':'<pre>'+esc(JSON.stringify(n.output,null,2))+'</pre>')+'</details>';}).join(''):OS.ui.empty('This run is queued. Process due jobs to advance it.'));
+    });
+  }
+};
+OS.register({id:'automation',name:'Automation',order:12,
+  render:function(tab,args){
+    var nav=AUPage.nav(tab), controls='<div class="au-tools"><button class="os-btn primary" onclick="AUPage.start()">New workflow</button>'+
+      '<button class="os-btn" onclick="AUPage.generate()">Generate draft with AI</button><button class="os-btn" onclick="AUPage.approvals()">Approvals</button>'+
+      '<button class="os-btn" onclick="AUPage.refresh(this)">Process due jobs</button></div>';
+    if(tab==='editor'){
+      var id=args[0]||'';
+      return nav+OS.ui.view(OS.load('automation.catalog'),function(cat){
+        AUPage.data=cat;
+        if(!id){if(!AUPage.editor||AUPage.current)AUPage.open(AUPage.empty());return AUPage.graphUI();}
+        return OS.ui.view(OS.load('automation.workflow',{id:id}),function(w){
+          if(!AUPage.editor||AUPage.current!==id){AUPage.generation=null;AUPage.open(w,id);}
+          return AUPage.graphUI();
+        });
+      });
+    }
+    if(tab==='templates')return nav+OS.ui.view(OS.load('automation.templates'),function(rows){
+      AUPage.templates=rows;
+      return '<div class="au-templates">'+['Academic','Career','Research','Personal'].map(function(cat){
+        return AUPage.section(cat,rows.map(function(t,i){return t.category===cat?'<div class="au-item"><span>'+esc(t.name)+'</span>'+
+          '<button class="os-btn" onclick="AUPage.template('+i+')">Use</button></div>':'';}).join(''));
+      }).join('')+'</div>';
+    });
+    if(tab==='history')return nav+controls+AUPage.section('Execution history',OS.ui.view(OS.load('automation.history'),function(rows){
+      return OS.ui.table('au-history',rows,[{key:'id',label:'Execution',fmt:function(id){
+        return '<a href="#/os/automation/execution/'+encodeURIComponent(id)+'">'+esc(id)+'</a>';}},
+        {key:'name',label:'Workflow'},{key:'mode',label:'Mode'},{key:'status',label:'Status'},{key:'created',label:'Queued',fmt:function(x){return esc(OS.ui.when(x));}},
+        {key:'ms',label:'Duration (ms)'},{key:'apiCalls',label:'API calls'},{key:'costUsd',label:'AI cost (USD)'}],{empty:'Run a workflow to create execution history.'});
+    }));
+    if(tab==='execution'&&args[0])return nav+controls+AUPage.section('Execution details',AUPage.logs(args[0]));
+    if(tab==='notifications')return nav+AUPage.section('Automation notifications',OS.ui.view(OS.load('automation.notifications'),function(rows){
+      return rows.length?rows.map(function(r){return '<div class="au-item"><span>'+esc(r.message)+'</span><a href="#/os/automation/execution/'+encodeURIComponent(r.executionId)+'">'+
+        esc(OS.ui.when(r.created))+'</a></div>';}).join(''):OS.ui.empty('Workflow notification nodes appear here after a live run.');
+    }));
+    if(tab==='records')return nav+OS.ui.view(OS.load('automation.records'),function(data){
+      return Object.keys(data).map(function(k){return AUPage.section(AUPage.label(k),data[k].length?data[k].map(function(r){
+        return '<details class="au-panel"><summary>'+esc(r.title||r.id)+'</summary><pre>'+esc(JSON.stringify(r,null,2))+'</pre></details>';
+      }).join(''):OS.ui.empty('Live workflows create records here.'));}).join('');
+    });
+    return nav+controls+AUPage.section('Workflows',AUPage.list());
+  },
+  mount:function(el,tab){
+    if(tab==='editor'&&el.querySelector('#au-svg-layer')){AUPage.draw();AUPage.drawInspector();}
+  }
+});
+OS.command({id:'automation.open',title:'Open automation workflows',group:'Navigation',keywords:'trigger job automation',level:'read',
+  run:function(){location.hash='#/os/automation';}});
+OS.command({id:'automation.new',title:'Create an automation workflow',group:'Actions',keywords:'automation visual builder',level:'internal',
+  run:function(){AUPage.start();}});
+</script>
+
+<style>
   /* Personal OS overview (claude1 2026-12-07): customizable widgets fed by each module's read functions */
   .ov-w { display: grid; gap: 6px; align-content: start; }
   .ov-it { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
