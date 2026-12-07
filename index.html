@@ -5665,8 +5665,8 @@ var TS = (function () {
       var title = x.href ? '<a href="' + esc(x.href) + '">' + esc(x.title) + '</a>' : esc(x.title);
       var extra = '';
       if (w.id === 'recommended' && x.urgency != null) extra = OS.ui.badge(x.urgency >= 0.75 ? 'urgent' : x.urgency >= 0.5 ? 'soon' : 'later', x.urgency >= 0.75 ? 'bad' : x.urgency >= 0.5 ? 'warn' : 'info');
-      if (w.id === 'approvals') extra = '<span class="os-row"><button class="os-btn primary" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:true}).then(function(){OS.invalidate(\'overview.\')})})">Approve</button>' +
-        '<button class="os-btn" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:false}).then(function(){OS.invalidate(\'overview.\')})})">Reject</button></span>';
+      if (w.id === 'approvals') extra = '<span class="os-row"><button class="os-btn primary" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:true}).then(function(){return OVV.refresh()})})">Approve</button>' +
+        '<button class="os-btn" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:false}).then(function(){return OVV.refresh()})})">Reject</button></span>';
       if (w.id === 'integrations' && x.sub) extra = OS.ui.badge(x.sub, /ok|healthy|connected/i.test(x.sub) ? 'ok' : /fail|error|down/i.test(x.sub) ? 'bad' : 'info');
       return '<div class="ov-it"><span style="min-width:0">' + title + (x.error ? '<div class="os-err" style="margin:2px 0 0">' + esc(x.error) + '</div>' : '') + '</span>' +
         '<span class="os-row" style="flex:none">' + (extra || (x.sub ? '<span class="s">' + esc(x.sub) + '</span>' : '')) + (when ? '<span class="s">' + esc(when) + '</span>' : '') + '</span></div>';
@@ -5696,6 +5696,12 @@ var TS = (function () {
       }).join('') + '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="OVV.save(this)">Save layout</button><button class="os-btn" onclick="OVV.edit(false)">Cancel</button></div></div>';
     }
     window.OVV = {
+      // bypass the server's 30 s widget cache (Refresh, after Approve/Reject) and store the answer where OS.load reads it
+      refresh: function () {
+        OS.invalidate('overview.layout'); OS.state.ovHome = null;
+        return OS.call('overview.data', { fresh: true }).then(function (d) { OS.state['overview.data{}'] = { at: Date.now(), data: d }; OS.rerender(); })
+          .catch(function (e) { OS.state['overview.data{}'] = { at: Date.now(), error: String(e && e.message || e) }; OS.rerender(); });
+      },
       edit: function (on) { OS.state.ovEditing = on; OS.state.ovDraft = null; OS.rerender(); },
       move: function (i, d) { var o = OS.state.ovDraft.order, x = o[i]; o[i] = o[i + d]; o[i + d] = x; OS.rerender(); },
       toggle: function (id, show) { var h = OS.state.ovDraft.hidden.filter(function (x) { return x !== id; }); if (!show) h.push(id); OS.state.ovDraft.hidden = h; },
@@ -5730,7 +5736,7 @@ var TS = (function () {
     OS.register({ id: 'overview', name: 'Overview', order: 0, render: function () {
       var lay = OS.load('overview.layout'), data = OS.load('overview.data');
       var top = '<div class="os-row" style="justify-content:space-between;margin-bottom:12px"><span class="dim">Every number here is read from stored records. Press Ctrl+K (⌘K) anywhere to search or run a command.</span>' +
-        '<span class="os-row"><button class="os-btn" onclick="OS.invalidate(\'overview.\');OS.rerender()">Refresh</button><button class="os-btn" onclick="OVV.edit(' + (OS.state.ovEditing ? 'false' : 'true') + ')">' + (OS.state.ovEditing ? 'Close editor' : 'Customize') + '</button></span></div>';
+        '<span class="os-row"><button class="os-btn" onclick="OVV.refresh()">Refresh</button><button class="os-btn" onclick="OVV.edit(' + (OS.state.ovEditing ? 'false' : 'true') + ')">' + (OS.state.ovEditing ? 'Close editor' : 'Customize') + '</button></span></div>';
       var ed = OS.state.ovEditing && lay.data ? editor(lay.data) : '';
       return top + ed + OS.ui.view(data, function (d) {
         return d.widgets.length ? '<div class="os-grid">' + d.widgets.map(widget).join('') + '</div>' : OS.ui.empty('Every widget is hidden. Press Customize to show some.');
