@@ -322,8 +322,45 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after, ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; transition: none !important; }
   }
+
+  /* Light theme (claude1, 2026-12-07) for Index.html: paste inside the main <style>, after the :root blocks. Active when
+     <html data-theme="light">; every text token passes WCAG AA (≥ 4.5:1) on --bg and on white cards. */
+  :root[data-theme="light"] {
+    --bg: #eef2f7; --card: rgba(255, 255, 255, .72); --card2: rgba(15, 23, 42, .045); --line: rgba(15, 23, 42, .12);
+    --text: #0f172a; --muted: #475569; --dim: #5b6678;
+    --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .85), 0 10px 30px rgba(15, 23, 42, .10);
+    --blue: #1d5bd8; --pink: #c0266d; --red: #c81e1e; --violet: #6d32d6; --teal: #0f766e; --gray: #5b6678;
+    --amber: #a15c07; --green: #137333; --orange: #c2410c; --cyan: #0369a1;
+    color-scheme: light;
+  }
+  :root[data-theme="light"] body::before { opacity: .45; }
+  :root[data-theme="light"] .card, :root[data-theme="light"] .tile, :root[data-theme="light"] .stat, :root[data-theme="light"] .strip {
+    background-image: linear-gradient(145deg, rgba(255, 255, 255, .55), rgba(255, 255, 255, .15) 45%, rgba(255, 255, 255, 0)); }
+  :root[data-theme="light"] .tile:hover { background-color: rgba(255, 255, 255, .92); }
+  :root[data-theme="light"] .dock { background: rgba(255, 255, 255, .72); }
+  :root[data-theme="light"] .dock a.on { background: rgba(15, 23, 42, .06); }
+  :root[data-theme="light"] .os-modal { background: rgba(255, 255, 255, .97); box-shadow: 0 20px 60px rgba(15, 23, 42, .18); }
+  :root[data-theme="light"] .os-tbl tr:hover td { background: rgba(15, 23, 42, .04); }
+  :root[data-theme="light"] .os-skel { background: linear-gradient(90deg, rgba(15, 23, 42, .05), rgba(15, 23, 42, .1), rgba(15, 23, 42, .05)); background-size: 200% 100%; }
+  @media (prefers-reduced-transparency: reduce) { :root[data-theme="light"] { --card: #ffffff; --card2: #f1f5f9; --line: #d5dce6; } }
   main { padding-top: calc(22px + env(safe-area-inset-top)); }
 </style>
+<script>
+  // Theme: the saved choice, else the device setting; follows the device live until the user picks one. Put this in <head> so the
+  // first paint is already in the right theme. window.setTheme('light' | 'dark' | null) is used by the command bar ("Switch theme").
+  (function () {
+    var m = window.matchMedia ? matchMedia('(prefers-color-scheme: light)') : null, pref = null;
+    try { pref = localStorage.getItem('theme'); } catch (e) { /* storage blocked: follow the device */ }
+    function apply() { document.documentElement.setAttribute('data-theme', pref || (m && m.matches ? 'light' : 'dark')); }
+    apply();
+    if (m && m.addEventListener) m.addEventListener('change', function () { if (!pref) apply(); });
+    window.setTheme = function (t) {
+      pref = t === 'light' || t === 'dark' ? t : null;
+      try { if (pref) localStorage.setItem('theme', pref); else localStorage.removeItem('theme'); } catch (e) { /* not saved */ }
+      apply();
+    };
+  })();
+</script>
 </head>
 <body>
 <main>
@@ -5721,6 +5758,10 @@ var TS = (function () {
         OS.commands.forEach(function (c) { list.push({ id: 'cmd:' + c.id, title: c.title, group: c.group || 'Actions', keywords: c.keywords || '', level: c.level || 'read', run: c.run }); });
       }
       list.push({ id: 'cmd:ai', title: 'Ask AI or run a multi-step command…', group: 'AI', keywords: 'ai ask plan orchestrate', run: function () { CMDK.setMode('ai'); return 'keep'; } });
+      list.push({ id: 'cmd:theme', title: 'Switch light / dark theme', group: 'Actions', keywords: 'theme light dark mode appearance', level: 'read', run: function () {
+        var next = document.documentElement.getAttribute('data-theme') === 'light' ? 'dark' : 'light';
+        if (typeof window.setTheme === 'function') window.setTheme(next); else document.documentElement.setAttribute('data-theme', next);
+      } });
       if (typeof load === 'function') list.push({ id: 'cmd:refresh', title: 'Refresh dashboard data', group: 'Actions', keywords: 'reload sync', level: 'read', run: function () { load(); } });
       list.forEach(function (c) { c.cmd = true; });
       return list;
