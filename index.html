@@ -1648,6 +1648,11 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       decision: 'choices and why', working: 'what you are on right now (usually short retention)' };
     var TABS = [['', 'Insights & ask'], ['memory', 'Memory'], ['profile', 'Profile'], ['graph', 'Knowledge graph'], ['conflicts', 'Conflicts'], ['privacy', 'Privacy']];
 
+    window.TW_WHEN = function (ms, dayOnly) {
+      if (!ms) return '';
+      var d = new Date(ms), o = dayOnly ? { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' } : { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+      return d.toLocaleString([], o).replace(/^([A-Za-z]+),/, '$1');
+    };
     function tabs(sub) {
       return '<div class="tw-tabs" role="tablist">' + TABS.map(function (t) {
         return '<a role="tab" aria-selected="' + (sub === t[0]) + '" class="' + (sub === t[0] ? 'on' : '') + '" href="#/os/twin' + (t[0] ? '/' + t[0] : '') + '">' + esc(t[1]) + '</a>';
@@ -1670,7 +1675,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       var tone = i.urgency >= 0.75 ? 'bad' : i.urgency >= 0.5 ? 'warn' : 'info';
       return '<div class="card tw-ins"><div class="os-row" style="justify-content:space-between"><b>' + (i.href ? '<a href="' + esc(i.href) + '">' + esc(i.title) + '</a>' : esc(i.title)) + '</b>' +
         '<span class="os-row">' + OS.ui.badge(i.kind) + OS.ui.badge('urgency ' + pct(i.urgency), tone) + OS.ui.badge('confidence ' + pct(i.confidence)) + '</span></div>' +
-        '<ul>' + i.evidence.map(function (e) { return '<li>' + esc(e.text) + '</li>'; }).join('') + '</ul>' +
+        '<ul>' + i.evidence.map(function (e) { return '<li>' + esc(e.text) + (e.at ? ' · ' + esc(TW_WHEN(e.at, e.day)) : '') + '</li>'; }).join('') + '</ul>' +
         '<div class="meta"><b>Why</b><span>' + esc(i.why) + '</span><b>Do</b><span>' + esc(i.action) + '</span>' +
         (i.goal ? '<b>Goal</b><span>' + esc(i.goal) + '</span>' : '') + (i.tradeoffs ? '<b>Trade-off</b><span>' + esc(i.tradeoffs) + '</span>' : '') + '</div>' +
         '<div class="os-row"><button class="os-btn" onclick="TWV.dismiss(this,' + n + ')">Dismiss for 7 days</button></div></div>';
@@ -1686,7 +1691,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
           ask.context.insights.length + ' insights, ' + ask.context.events + ' calendar events, ' + ask.context.profile.length + ' profile sections · cited ' + ask.cited.length +
           ' memories · $' + (ask.costUsd || 0).toFixed(4) + (ask.truncated ? ' · answer cut at the length limit' : '') + '</p>') : '') + '</div>';
       return askHtml + '<div style="height:14px"></div>' + OS.ui.view(st, function (d) {
-        var head = '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><span class="dim">Computed ' + esc(OS.ui.when(d.at)) + (d.cached ? ' (cached; recomputed at most every 10 minutes)' : '') +
+        var head = '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><span class="dim">Computed ' + esc(TW_WHEN(d.at)) + (d.cached ? ' (cached; recomputed at most every 10 minutes)' : '') +
           ' · showing ' + d.items.length + ' of ' + d.total + '</span><span class="os-row"><button class="os-btn" onclick="TWV.refresh(this)">Recompute</button>' +
           '<button class="os-btn" onclick="TWV.allInsights()">' + (OS.state.twAll ? 'Top 6 only' : 'Show all') + '</button></span></div>';
         var list = OS.state.twShown = OS.state.twAll && OS.state.twAllData ? OS.state.twAllData.items : d.items;
@@ -1736,7 +1741,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
           { key: 'confidence', label: 'Conf.', fmt: function (v) { return pct(v); } },
           { key: 'verification', label: 'Status', fmt: function (v, r) { return verif(r); } },
           f.q ? { key: 'score', label: 'Score', fmt: function (v, r) { return '<span title="relevance ' + r.why.relevance + ' · recency ' + r.why.recency + ' · confidence ' + r.why.confidence + ' · source ' + r.why.authority + '">' + esc(v) + '</span>'; } }
-              : { key: 'updated', label: 'Updated', fmt: function (v) { return esc(OS.ui.when(v)); } }
+              : { key: 'updated', label: 'Updated', fmt: function (v) { return esc(TW_WHEN(v)); } }
         ], { onRow: function (r) { return "location.hash='/os/twin/memory/" + r.id + "'"; }, search: !f.q,
           empty: f.q ? 'No memory matches. Try fewer words.' : 'No memories yet. Press "Add memory", or turn on automatic memories under Privacy so finished experiments, decisions and milestones are recorded.' });
       });
@@ -1746,12 +1751,12 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return '<p><a href="#/os/twin/memory">← All memories</a></p>' + OS.ui.view(st, function (m) {
         var info = OS.ui.kv({ Layer: m.layer, 'Came from': m.origin === 'user' ? 'You (user-supplied)' : m.origin === 'inferred' ? 'AI-inferred observation' : 'Recorded event / record',
           Source: m.source, Confidence: pct(m.confidence), Sensitivity: m.sensitivity, Verification: m.verification, 'Keep for': m.retention,
-          Expires: m.expiresAt ? OS.ui.when(m.expiresAt) : 'never', Created: OS.ui.when(m.created), Updated: OS.ui.when(m.updated),
+          Expires: m.expiresAt ? TW_WHEN(m.expiresAt) : 'never', Created: TW_WHEN(m.created), Updated: TW_WHEN(m.updated),
           'Edited by you': m.editedByUser ? 'yes' : '', 'Source event': m.sourceEvent || '', Tags: (m.tags || []).join(', '), Disabled: m.disabled ? 'yes (not used in answers)' : '' });
         var rel = (m.relatedRecords || []).length ? '<h3 class="label" style="margin-top:12px">Related</h3>' + m.relatedRecords.map(function (r) {
           return '<div>' + (/^tw__/.test(r.id) ? '<a href="#/os/twin/memory/' + esc(r.id) + '">' + esc(r.id) + '</a>' : esc(r.id)) + ' ' + esc(r.text) + '</div>'; }).join('') : '';
         var hist = (m.events || []).length ? '<h3 class="label" style="margin-top:12px">History</h3>' + m.events.map(function (e) {
-          return '<div class="dim" style="font-size:12px">' + esc(OS.ui.when(e.created)) + ' · ' + esc(e.type) + (e.payload.fields ? ' · ' + esc(e.payload.fields.join(', ')) + ' (was: ' + esc((e.payload.before || []).join(' | ')) + ')' : '') + '</div>'; }).join('') : '';
+          return '<div class="dim" style="font-size:12px">' + esc(TW_WHEN(e.created)) + ' · ' + esc(e.type) + (e.payload.fields ? ' · ' + esc(e.payload.fields.join(', ')) + ' (was: ' + esc((e.payload.before || []).join(' | ')) + ')' : '') + '</div>'; }).join('') : '';
         var acts = '<div class="os-row" style="margin-top:12px">' +
           '<button class="os-btn" onclick="TWV.patch(this,\'' + m.id + '\',{verification:\'verified\'})">Mark verified</button>' +
           '<button class="os-btn" onclick="TWV.patch(this,\'' + m.id + '\',{verification:\'disputed\'})">Mark wrong (disputed)</button>' +
@@ -1771,7 +1776,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
             '<label class="os-row" style="display:flex;font-size:12px"><input type="checkbox" id="os-f-twp-on-' + s.section + '" style="width:auto"' + (s.enabled ? ' checked' : '') + '> use this section in answers and insights</label>' +
             '<div class="os-row"><button class="os-btn primary" onclick="TWV.saveProf(this,\'' + s.section + '\')">Save</button>' +
             (s.content ? '<button class="os-btn danger" onclick="TWV.clearProf(this,\'' + s.section + '\')">Clear</button>' : '') +
-            (s.updated ? '<span class="dim" style="font-size:12px">updated ' + esc(OS.ui.when(s.updated)) + '</span>' : '') + '</div></div></div>';
+            (s.updated ? '<span class="dim" style="font-size:12px">updated ' + esc(TW_WHEN(s.updated)) + '</span>' : '') + '</div></div></div>';
         }).join('') + '</div>';
       });
     }
@@ -1877,7 +1882,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
             return '<div class="card" style="margin-bottom:12px"><h3 class="label">' + esc(c.subject) + ' · ' + esc(c.attribute) + '</h3>' + OS.ui.table('twc-' + c.key.replace(/[^a-z0-9]/g, ''), c.memories, [
               { key: 'value', label: 'Value', fmt: function (v) { return '<b>' + esc(v) + '</b>'; } }, { key: 'text', label: 'Memory' },
               { key: 'origin', label: 'Source', fmt: function (v, r) { return origin(r) + '<div class="dim" style="font-size:11px">' + esc(r.source || '') + '</div>'; } },
-              { key: 'confidence', label: 'Conf.', fmt: function (v) { return pct(v); } }, { key: 'updated', label: 'Updated', fmt: function (v) { return esc(OS.ui.when(v)); } },
+              { key: 'confidence', label: 'Conf.', fmt: function (v) { return pct(v); } }, { key: 'updated', label: 'Updated', fmt: function (v) { return esc(TW_WHEN(v)); } },
               { key: 'id', label: '', fmt: function (v) { return '<span class="os-row"><button class="os-btn" onclick="event.stopPropagation();TWV.patch(this,\'' + v + '\',{verification:\'disputed\'})">This one is wrong</button>' +
                 '<a class="os-btn" href="#/os/twin/memory/' + v + '" onclick="event.stopPropagation()">Edit</a></span>'; } }], { search: false }) + '</div>';
           }).join('') : OS.ui.empty('No conflicts. Give memories a subject, attribute and value and the twin will flag any that disagree.'));
@@ -1890,6 +1895,12 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return OS.ui.view(st, function (s) {
         var integ = [['calendar', 'Calendar (deadlines, clashes, free time)'], ['applications', 'Internship applications'], ['outreach', 'Cold emails / contacts'],
           ['tasks', 'Sheet to-do items'], ['modules', 'Other OS modules (research, decisions, career)']];
+        var cals = OS.load('twin.calendars'), calHtml = OS.ui.view(cals, function (list) {
+          OS.state.twCals = list;
+          return list.length ? list.map(function (c, n) {
+            return '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tws-cal-' + n + '" style="width:auto"' + (s.requiredCalendars.indexOf(c.name) >= 0 ? ' checked' : '') + '> ' +
+              esc(c.name) + ' <span class="dim">(' + c.events + ' events, ' + c.optional + ' optional-looking)</span></label>'; }).join('') : '<span class="dim">No calendars in the next 45 days.</span>';
+        });
         var counts = '';
         if (mem.data) {
           var by = function (k) { var o = {}; mem.data.forEach(function (m) { o[m[k] || '—'] = (o[m[k] || '—'] || 0) + 1; }); return Object.keys(o).map(function (x) { return x + ': ' + o[x]; }).join(' · ') || 'none'; };
@@ -1900,6 +1911,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
           '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tws-priv" style="width:auto"' + (s.aiUsePrivate ? ' checked' : '') + '> Let AI answers use <b>private</b> memories (restricted ones never leave the sheet).</label>' +
           '<b style="font-size:12px;color:var(--muted)">Sources the twin may read</b>' + integ.map(function (x) {
             return '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tws-i-' + x[0] + '" style="width:auto"' + (s.integrations[x[0]] ? ' checked' : '') + '> ' + esc(x[1]) + '</label>'; }).join('') +
+          '<b style="font-size:12px;color:var(--muted)">Calendars whose office hours / help / review sessions are required</b><span class="dim" style="font-size:12px">Normally a class overlapping an optional session is not flagged as a clash. Tick a calendar to flag them anyway.</span>' + calHtml +
           '<div class="os-row"><button class="os-btn primary" onclick="TWV.saveSettings(this)">Save permissions</button></div></div></div>' + counts +
           '<div class="card"><h3 class="label">Your data</h3><p style="font-size:13px">Export everything the twin stores as JSON, or delete all of it. A full reset is an approval: it only happens after you approve it under Overview › Waiting for your approval.</p>' +
           '<p class="dim" style="font-size:12px">The twin never infers health conditions, diagnoses or other sensitive traits; inferred memories that try are refused. Nothing is shared outside this dashboard without your approval.</p>' +
@@ -1963,7 +1975,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       saveSettings: function (btn) {
         var integ = {};
         ['calendar', 'applications', 'outreach', 'tasks', 'modules'].forEach(function (k) { integ[k] = document.getElementById('os-f-tws-i-' + k).checked; });
+        var req = (OS.state.twCals || []).filter(function (c, n) { var el = document.getElementById('os-f-tws-cal-' + n); return el && el.checked; }).map(function (c) { return c.name; });
         var a = { autoMemory: document.getElementById('os-f-tws-auto').checked, aiUsePrivate: document.getElementById('os-f-tws-priv').checked, integrations: integ };
+        if (OS.state.twCals) a.requiredCalendars = req; // calendars not loaded: leave the saved list alone
         OS.act(btn, function () { return OS.call('twin.settingsSave', a).then(done); });
       },
       exportAll: function (btn) {
@@ -3509,6 +3523,15 @@ OS.command({id:'automation.new',title:'Create an automation workflow',group:'Act
   .ov-edit { display: grid; gap: 6px; }
   .ov-edit-row { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
   .ov-edit-row input[type=number] { width: 64px; }
+  .ov-edit-row { grid-template-columns: 1fr auto auto auto auto auto; }
+  /* Home page strip: one glassy row of what needs attention */
+  .ov-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
+  .ov-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); font-size: 13px; max-width: 100%; }
+  .ov-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ov-chip i { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--blue); }
+  .ov-chip.bad i { background: var(--red); } .ov-chip.warn i { background: var(--amber); }
+  .ov-chip.more { color: var(--muted); }
+  .ov-chip:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 </style>
 <script>
   // ======================= Personal OS · Overview =======================
@@ -3517,7 +3540,7 @@ OS.command({id:'automation.new',title:'Create an automation workflow',group:'Act
       'decisions.pending': 'Decision Journal', 'decisions.reviews': 'Decision Journal', 'automation.runs': 'Automation Builder', 'hub.health': 'API Hub',
       'twin.insights': 'Digital Twin', 'core.approvals': 'core' };
     function itemHtml(w, x) {
-      var when = x.when ? OS.ui.when(x.when) : '';
+      var when = x.when ? TW_WHEN(x.when, w.id === 'reviews' || w.id === 'milestones') : ''; // review/due dates are calendar days
       var title = x.href ? '<a href="' + esc(x.href) + '">' + esc(x.title) + '</a>' : esc(x.title);
       var extra = '';
       if (w.id === 'recommended' && x.urgency != null) extra = OS.ui.badge(x.urgency >= 0.75 ? 'urgent' : x.urgency >= 0.5 ? 'soon' : 'later', x.urgency >= 0.75 ? 'bad' : x.urgency >= 0.5 ? 'warn' : 'info');
@@ -3542,23 +3565,46 @@ OS.command({id:'automation.new',title:'Create an automation workflow',group:'Act
       var ed = OS.state.ovDraft = OS.state.ovDraft || { order: lay.order.slice(), hidden: lay.hidden.slice(), settings: JSON.parse(JSON.stringify(lay.settings || {})) };
       var byId = {}; lay.widgets.forEach(function (w) { byId[w.id] = w; });
       return '<div class="card ov-edit"><h3 class="label">Customize widgets</h3>' + ed.order.map(function (id, i) {
-        var w = byId[id], lim = (ed.settings[id] || {}).limit || 5;
+        var w = byId[id], lim = (ed.settings[id] || {}).limit || 5, home = (ed.settings[id] || {}).home;
         return '<div class="ov-edit-row"><span>' + esc(w.title) + (w.installed ? '' : ' <span class="dim">(module not installed yet)</span>') + '</span>' +
           '<button class="os-btn" aria-label="Move ' + esc(w.title) + ' up" ' + (i ? '' : 'disabled') + ' onclick="OVV.move(' + i + ',-1)">↑</button>' +
           '<button class="os-btn" aria-label="Move ' + esc(w.title) + ' down" ' + (i < ed.order.length - 1 ? '' : 'disabled') + ' onclick="OVV.move(' + i + ',1)">↓</button>' +
           '<label class="os-row" style="font-size:12px"><input type="checkbox" ' + (ed.hidden.indexOf(id) < 0 ? 'checked' : '') + ' onchange="OVV.toggle(\'' + id + '\',this.checked)"> show</label>' +
-          '<label class="os-form" style="display:flex;align-items:center;gap:6px;font-size:12px">rows <input id="os-f-ov-' + id + '" type="number" min="1" max="20" value="' + lim + '" onchange="OVV.limit(\'' + id + '\',this.value)"></label></div>';
+          '<label class="os-form" style="display:flex;align-items:center;gap:6px;font-size:12px">rows <input id="os-f-ov-' + id + '" type="number" min="1" max="20" value="' + lim + '" onchange="OVV.limit(\'' + id + '\',this.value)"></label>' +
+          (w.canHome ? '<label class="os-row" style="font-size:12px"><input type="checkbox" ' + (home ? 'checked' : '') + ' onchange="OVV.home(\'' + id + '\',this.checked)"> on Home</label>' : '<span></span>') + '</div>';
       }).join('') + '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="OVV.save(this)">Save layout</button><button class="os-btn" onclick="OVV.edit(false)">Cancel</button></div></div>';
     }
     window.OVV = {
       edit: function (on) { OS.state.ovEditing = on; OS.state.ovDraft = null; OS.rerender(); },
       move: function (i, d) { var o = OS.state.ovDraft.order, x = o[i]; o[i] = o[i + d]; o[i + d] = x; OS.rerender(); },
       toggle: function (id, show) { var h = OS.state.ovDraft.hidden.filter(function (x) { return x !== id; }); if (!show) h.push(id); OS.state.ovDraft.hidden = h; },
-      limit: function (id, v) { OS.state.ovDraft.settings[id] = { limit: Math.max(1, Math.min(20, +v || 5)) }; },
+      limit: function (id, v) { var x = OS.state.ovDraft.settings[id] = OS.state.ovDraft.settings[id] || {}; x.limit = Math.max(1, Math.min(20, +v || 5)); },
+      home: function (id, on) { var x = OS.state.ovDraft.settings[id] = OS.state.ovDraft.settings[id] || {}; x.home = on; },
+      // Home strip data: loaded at most every 2 minutes; when it arrives #os-home is repainted directly (OS.rerender only repaints OS pages)
+      loadHome: function () {
+        if (OVV.homeBusy || !key) return;
+        OVV.homeBusy = true;
+        OS.state.ovHome = { at: Date.now(), data: OS.state.ovHome && OS.state.ovHome.data };
+        OS.call('overview.home', {}).then(function (d) {
+          OVV.homeBusy = false; OS.state.ovHome = { at: Date.now(), data: d };
+          var el = document.getElementById('os-home');
+          if (el) el.innerHTML = OS.homeStrip();
+        }).catch(function () { OVV.homeBusy = false; }); // the strip is optional: on error Home just shows nothing
+      },
       save: function (btn) {
         var d = OS.state.ovDraft;
-        OS.act(btn, function () { return OS.call('overview.saveLayout', d).then(function () { OS.state.ovEditing = false; OS.state.ovDraft = null; OS.invalidate('overview.'); }); });
+        OS.act(btn, function () { return OS.call('overview.saveLayout', d).then(function () { OS.state.ovEditing = false; OS.state.ovDraft = null; OS.state.ovHome = null; OS.invalidate('overview.'); }); });
       }
+    };
+    // Main dashboard strip (Index.html home() puts it in #os-home): synchronous, from cached state; empty when nothing needs attention
+    OS.homeStrip = function () {
+      var st = OS.state.ovHome;
+      if (!st || Date.now() - st.at > 120000) OVV.loadHome();
+      var d = st && st.data;
+      if (!d || !d.items || !d.items.length) return '';
+      return '<nav class="ov-strip" aria-label="Personal OS: needs attention">' + d.items.map(function (x) {
+        return '<a class="ov-chip ' + (x.tone === 'bad' || x.tone === 'warn' ? x.tone : '') + '" href="' + esc(x.href) + '"><i aria-hidden="true"></i><span>' + esc(x.text) + '</span></a>';
+      }).join('') + '<a class="ov-chip more" href="#/os/overview"><span>Personal OS →</span></a></nav>';
     };
     OS.register({ id: 'overview', name: 'Overview', order: 0, render: function () {
       var lay = OS.load('overview.layout'), data = OS.load('overview.data');
@@ -3676,7 +3722,10 @@ OS.command({id:'automation.new',title:'Create an automation workflow',group:'Act
       var srv = CMDK.server[q];
       if (srv && srv.groups) srv.groups.forEach(function (g) {
         if (g.error) out.push({ id: 'err:' + g.module, title: g.module + ' search failed', preview: g.error, group: 'Search · ' + g.module, disabled: true });
-        g.items.forEach(function (it, i) { out.push({ id: 'srv:' + g.module + ':' + (it.id || i), title: it.title, preview: it.preview, href: it.href, group: 'Search · ' + g.module }); });
+        g.items.forEach(function (it, i) {
+          var pv = [it.type, it.preview, it.at ? TW_WHEN(it.at) : ''].filter(String).join(' · ');
+          out.push({ id: 'srv:' + g.module + ':' + (it.id || i), title: it.title, preview: pv, href: it.href, group: 'Search · ' + g.module });
+        });
       });
       else if (srv && srv.error) out.push({ id: 'err:search', title: 'Search failed', preview: srv.error, group: 'Search', disabled: true });
       else if (q.length >= 2) out.push({ id: 'wait:search', title: 'Searching memories, contacts, calendar and modules…', group: 'Search', disabled: true });
