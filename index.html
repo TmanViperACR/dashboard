@@ -943,7 +943,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var out = s.outreach || [], replied = out.filter(function (o) { return /^(replied|meeting|accepted)$/.test(o.status); });
     var order = { accepted: 0, meeting: 1, replied: 2, 'no reply': 3, declined: 4, bounced: 5 };
     // each cold email as a card with a status picker (saved to the Sheet; kept through Gmail rebuilds)
-    var outCards = out.slice().sort(function (a, b) { return ((order[a.status] || 0) - (order[b.status] || 0)) || ((b.replied || b.sent) - (a.replied || a.sent)); }).map(function (o) {
+    var outCard = function (o) {
       var days = o.sent ? Math.max(0, Math.round((Date.now() - o.sent) / 86400000)) : null, st = OUT_ST[o.status] || OUT_ST['no reply'];
       var info = o.status === 'no reply' && days != null ? 'waiting ' + days + ' d' : o.replied ? 'replied ' + short(o.replied) : '';
       var opts = Object.keys(OUT_ST).map(function (k) { return '<option value="' + k + '"' + (k === o.status ? ' selected' : '') + '>' + OUT_ST[k][1] + '</option>'; }).join('') +
@@ -953,12 +953,16 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         (o.followups ? ', ' + o.followups + ' follow-up' + (o.followups > 1 ? 's' : '') : '') + (info ? ', ' + info : '')) + '</div>' +
         (o.manual ? '<div class="s">Status set by you</div>' : '') + '</div><select class="stage-sel" aria-label="Status for ' + esc(o.org) +
         '" data-email="' + esc(o.email) + '" onchange="moveOut(this)">' + opts + '</select></div></div>';
-    }).join('');
+    };
+    var outCards = out.slice().sort(function (a, b) { return ((order[a.status] || 0) - (order[b.status] || 0)) || ((b.replied || b.sent) - (a.replied || a.sent)); }).map(outCard).join('');
+    // accepted cold emails also count in the Accepted box
+    var outAccepted = out.filter(function (o) { return o.status === 'accepted'; });
+    var accepted = stage('offer').concat(outAccepted.map(function (o) { return { title: o.org + ' · ' + o.person }; }));
     var pages = {
       applied: ['Internships applied to', 'blue', appList(apps)],
       upcoming: ['Upcoming deadlines & events', 'orange', evCards(upcoming, 'Nothing on the calendar in the next 14 days.', 'orange', true)],
       interview: ['Interviewing', 'amber', appList(stage('interview'))],
-      offer: ['Accepted', 'green', appList(stage('offer'))],
+      offer: ['Accepted', 'green', stage('offer').length || !outAccepted.length ? appList(stage('offer')) + outAccepted.map(outCard).join('') : outAccepted.map(outCard).join('')],
       rejected: ['Rejections', 'red', appList(stage('rejected'))],
       outreach: ['Cold emails', 'violet', outCards || empty('No cold emails found in Sent in the last 12 months.')],
       programs: ['Open programs (' + p.open + ')', 'cyan', p.error ? empty(p.error) : rows(p.list, 'Nothing open right now.')]
@@ -971,7 +975,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       tile('#/internships/applied', 'blue', 'briefcase', 'Internships applied to', String(apps.length), 'total', apps[0] ? 'latest: ' + apps[0].title : 'none yet', 'view all', 'ok', '', 'wide'),
       tile('#/internships/upcoming', 'orange', 'calendar', 'Upcoming deadlines', String(upcoming.length), 'next 14D', next ? next.right + ' · ' + next.title : 'nothing scheduled', upcoming.length ? 'soon' : 'clear', upcoming.length ? 'warn' : 'idle'),
       tile('#/internships/interview', 'amber', 'users', 'Interviewing', n('interview'), '', first('interview', 'none yet'), 'in progress', 'idle'),
-      tile('#/internships/offer', 'green', 'check', 'Accepted', n('offer'), '', first('offer', 'none yet'), 'accepted', 'ok'),
+      tile('#/internships/offer', 'green', 'check', 'Accepted', String(accepted.length), '', accepted[0] ? accepted[0].title : 'none yet', 'accepted', 'ok'),
       tile('#/internships/rejected', 'red', 'x', 'Rejections', n('rejected'), '', first('rejected', 'none'), 'closed', 'idle'),
       tile('#/internships/outreach', 'violet', 'users', 'Cold emails', String(out.length), 'sent',
         out.length ? replied.length + ' replied (' + Math.round(replied.length / out.length * 100) + '%)' + (replied[0] ? ', latest ' + replied[0].org : '') : 'none found',
