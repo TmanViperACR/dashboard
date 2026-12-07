@@ -1611,5 +1611,737 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   })();
 </script>
 
+<style>
+  /* Digital Twin page (Module 5, claude1 2026-12-07) */
+  .tw-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 14px; }
+  .tw-tabs a { padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); border: 1px solid transparent; }
+  .tw-tabs a.on { color: var(--text); border-color: var(--line); background: var(--card2); }
+  .tw-ins { display: grid; gap: 8px; }
+  .tw-ins ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
+  .tw-ins .meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; font-size: 13px; }
+  .tw-ins .meta b { color: var(--muted); font-weight: 500; }
+  .tw-ans { white-space: pre-wrap; line-height: 1.55; font-size: 14px; }
+  .tw-graph { width: 100%; height: 560px; display: block; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; }
+  .tw-graph line { stroke: rgba(255, 255, 255, .16); }
+  .tw-graph line.hot { stroke: rgba(255, 255, 255, .6); }
+  .tw-graph circle { stroke: rgba(0, 0, 0, .45); stroke-width: 1; cursor: pointer; }
+  .tw-graph circle.sel { stroke: #fff; stroke-width: 2.5; }
+  .tw-graph circle:focus-visible { outline: none; stroke: var(--blue); stroke-width: 3; }
+  .tw-graph text { fill: var(--muted); font: 10px var(--mono); pointer-events: none; }
+  .tw-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); }
+  .tw-legend label { display: inline-flex; gap: 5px; align-items: center; cursor: pointer; }
+  .tw-dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  .tw-two { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 14px; }
+  @media (max-width: 900px) { .tw-two { grid-template-columns: 1fr; } .tw-graph { height: 420px; } }
+</style>
+<script>
+  // ======================= Personal OS · Digital Twin =======================
+  (function () {
+    var LAYERS = ['semantic', 'episodic', 'procedural', 'goal', 'decision', 'working'];
+    var TYPES = ['person', 'company', 'course', 'skill', 'project', 'experiment', 'goal', 'decision', 'document', 'opportunity', 'event'];
+    var RELS = ['working_on', 'requires', 'completed', 'associated_with', 'interested_in', 'learned_from', 'contributed_to', 'supports', 'conflicts_with'];
+    var COLOR = { person: 'blue', company: 'orange', course: 'teal', skill: 'green', project: 'violet', experiment: 'cyan', goal: 'amber', decision: 'red',
+      document: 'gray', opportunity: 'pink', event: 'muted' };
+    var LAYER_HELP = { semantic: 'facts about you', episodic: 'things that happened', procedural: 'how you do things', goal: 'what you want',
+      decision: 'choices and why', working: 'what you are on right now (usually short retention)' };
+    var TABS = [['', 'Insights & ask'], ['memory', 'Memory'], ['profile', 'Profile'], ['graph', 'Knowledge graph'], ['conflicts', 'Conflicts'], ['privacy', 'Privacy']];
+
+    function tabs(sub) {
+      return '<div class="tw-tabs" role="tablist">' + TABS.map(function (t) {
+        return '<a role="tab" aria-selected="' + (sub === t[0]) + '" class="' + (sub === t[0] ? 'on' : '') + '" href="#/os/twin' + (t[0] ? '/' + t[0] : '') + '">' + esc(t[1]) + '</a>';
+      }).join('') + '</div>';
+    }
+    function origin(m) {
+      return m.origin === 'user' ? OS.ui.badge('you said', 'ok') : m.origin === 'inferred' ? OS.ui.badge('AI-inferred', 'warn') : OS.ui.badge('from event', 'info');
+    }
+    function sens(m) { return m.sensitivity === 'restricted' ? OS.ui.badge('restricted', 'bad') : m.sensitivity === 'private' ? OS.ui.badge('private', 'warn') : ''; }
+    function verif(m) { return m.verification === 'verified' ? OS.ui.badge('verified', 'ok') : m.verification === 'disputed' ? OS.ui.badge('disputed', 'bad') : OS.ui.badge('unverified'); }
+    function pct(x) { return Math.round((x || 0) * 100) + '%'; }
+    // [tw__id] citations in AI text become links (text is escaped first)
+    function cite(text) {
+      return esc(text).replace(/\[(tw__[a-z0-9]{6,20})\]/g, '<a href="#/os/twin/memory/$1">[$1]</a>');
+    }
+    function done() { OS.invalidate('twin.'); OS.rerender(); }
+
+    // ---------- insights + ask ----------
+    function insightCard(i, n) { // n = index into OS.state.twShown (keys can hold quotes from task names, so they stay out of the HTML)
+      var tone = i.urgency >= 0.75 ? 'bad' : i.urgency >= 0.5 ? 'warn' : 'info';
+      return '<div class="card tw-ins"><div class="os-row" style="justify-content:space-between"><b>' + (i.href ? '<a href="' + esc(i.href) + '">' + esc(i.title) + '</a>' : esc(i.title)) + '</b>' +
+        '<span class="os-row">' + OS.ui.badge(i.kind) + OS.ui.badge('urgency ' + pct(i.urgency), tone) + OS.ui.badge('confidence ' + pct(i.confidence)) + '</span></div>' +
+        '<ul>' + i.evidence.map(function (e) { return '<li>' + esc(e.text) + '</li>'; }).join('') + '</ul>' +
+        '<div class="meta"><b>Why</b><span>' + esc(i.why) + '</span><b>Do</b><span>' + esc(i.action) + '</span>' +
+        (i.goal ? '<b>Goal</b><span>' + esc(i.goal) + '</span>' : '') + (i.tradeoffs ? '<b>Trade-off</b><span>' + esc(i.tradeoffs) + '</span>' : '') + '</div>' +
+        '<div class="os-row"><button class="os-btn" onclick="TWV.dismiss(this,' + n + ')">Dismiss for 7 days</button></div></div>';
+    }
+    function insightsView() {
+      var st = OS.load('twin.insights', {}), ask = OS.state.twAsk;
+      var askHtml = '<div class="card"><h3 class="label">Ask your twin</h3><div class="os-form"><textarea id="os-f-twask" placeholder="What should I prioritize this week? Which goals am I neglecting?">' +
+        esc(OS.state.twAskQ || '') + '</textarea><div class="os-row"><button class="os-btn primary" onclick="TWV.ask(this)">Ask</button>' +
+        '<span class="dim">Uses your profile, the memories that match, these insights and the next 7 days of calendar. Restricted memories never leave the sheet.</span></div></div>' +
+        (ask ? (ask.loading ? OS.ui.skeleton(3) : ask.setup ? '<p><b>AI is not set up.</b> ' + esc(ask.setup) + '</p><p class="dim">The insights below are computed without AI and keep working.</p>' :
+          ask.error ? '<div class="os-err">' + esc(ask.error) + '</div>' :
+          '<div class="tw-ans" style="margin-top:10px">' + cite(ask.answer) + '</div><p class="dim" style="font-size:12px">Context: ' + ask.context.memories.length + ' memories, ' +
+          ask.context.insights.length + ' insights, ' + ask.context.events + ' calendar events, ' + ask.context.profile.length + ' profile sections · cited ' + ask.cited.length +
+          ' memories · $' + (ask.costUsd || 0).toFixed(4) + (ask.truncated ? ' · answer cut at the length limit' : '') + '</p>') : '') + '</div>';
+      return askHtml + '<div style="height:14px"></div>' + OS.ui.view(st, function (d) {
+        var head = '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><span class="dim">Computed ' + esc(OS.ui.when(d.at)) + (d.cached ? ' (cached; recomputed at most every 10 minutes)' : '') +
+          ' · showing ' + d.items.length + ' of ' + d.total + '</span><span class="os-row"><button class="os-btn" onclick="TWV.refresh(this)">Recompute</button>' +
+          '<button class="os-btn" onclick="TWV.allInsights()">' + (OS.state.twAll ? 'Top 6 only' : 'Show all') + '</button></span></div>';
+        var list = OS.state.twShown = OS.state.twAll && OS.state.twAllData ? OS.state.twAllData.items : d.items;
+        return head + (d.errors && d.errors.length ? '<div class="os-err">Some sources failed: ' + esc(d.errors.join(' · ')) + '</div>' : '') +
+          (list.length ? '<div class="os-grid">' + list.map(insightCard).join('') + '</div>' :
+            OS.ui.empty('Nothing needs attention. Insights are computed from your calendar, applications, cold emails, Sheet tasks, goal memories and the other OS modules.'));
+      });
+    }
+
+    // ---------- memory ----------
+    function memFields(m) {
+      m = m || {};
+      return [
+        { name: 'layer', label: 'Layer', type: 'select', options: LAYERS.map(function (l) { return { value: l, label: l + ' — ' + LAYER_HELP[l] }; }), value: m.layer || 'semantic' },
+        { name: 'text', label: 'Memory', type: 'textarea', value: m.text || '', required: true },
+        { name: 'subject', label: 'Subject (what it is about)', value: m.subject || '' },
+        { name: 'attribute', label: 'Attribute (optional, e.g. "skill level")', value: m.attribute || '', help: 'Subject + attribute + value lets the twin spot contradicting memories.' },
+        { name: 'value', label: 'Value (optional)', value: m.value || '' },
+        { name: 'entityType', label: 'Show on the graph as', type: 'select', options: [{ value: '', label: '— not on the graph —' }].concat(TYPES), value: m.entityType || '' },
+        { name: 'confidence', label: 'Confidence (0–1)', type: 'number', step: '0.05', value: m.confidence == null ? 1 : m.confidence },
+        { name: 'sensitivity', label: 'Sensitivity', type: 'select', options: [{ value: 'normal', label: 'normal' }, { value: 'private', label: 'private — AI only if you allow it' }, { value: 'restricted', label: 'restricted — never sent to AI, never on the graph' }], value: m.sensitivity || 'normal' },
+        { name: 'verification', label: 'Verification', type: 'select', options: ['verified', 'unverified', 'disputed'], value: m.verification || 'verified' },
+        { name: 'retention', label: 'Keep for', type: 'select', options: [{ value: 'keep', label: 'until I delete it' }, { value: '30d', label: '30 days' }, { value: '90d', label: '90 days' }, { value: '365d', label: '1 year' }], value: m.retention || 'keep' },
+        { name: 'tags', label: 'Tags (comma separated)', value: (m.tags || []).join(', ') }];
+    }
+    function readMem(formId) {
+      var v = OS.ui.read(formId);
+      v.tags = String(v.tags || '').split(',').map(function (s) { return s.trim(); }).filter(String);
+      return v;
+    }
+    function memoryList() {
+      var f = OS.state.twF = OS.state.twF || { q: '', layer: '', origin: '' };
+      var args = { layer: f.layer || undefined, origin: f.origin || undefined };
+      var st = f.q ? OS.load('twin.search', { q: f.q, layer: args.layer, origin: args.origin, limit: 50 }) : OS.load('twin.memories', args);
+      var filters = '<form class="os-form" style="grid-template-columns:2fr 1fr 1fr auto auto;align-items:end;margin-bottom:12px" onsubmit="event.preventDefault();TWV.filter()">' +
+        '<label>Search (ranked by relevance, recency, confidence and source)<input id="os-f-twf-q" value="' + esc(f.q) + '"></label>' +
+        '<label>Layer<select id="os-f-twf-layer"><option value="">all</option>' + LAYERS.map(function (l) { return '<option' + (f.layer === l ? ' selected' : '') + '>' + l + '</option>'; }).join('') + '</select></label>' +
+        '<label>Source<select id="os-f-twf-origin"><option value="">all</option>' + [['user', 'you said'], ['inferred', 'AI-inferred'], ['system', 'from events']].map(function (o) {
+          return '<option value="' + o[0] + '"' + (f.origin === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+        '<button class="os-btn" type="submit">Apply</button><button class="os-btn primary" type="button" onclick="TWV.addForm()">Add memory</button></form>';
+      return filters + OS.ui.view(st, function (d) {
+        var rows = f.q ? d.items : d;
+        return OS.ui.table('twmem', rows, [
+          { key: 'layer', label: 'Layer' },
+          { key: 'text', label: 'Memory', fmt: function (v, r) { return (r.subject ? '<b>' + esc(r.subject) + (r.attribute ? ' · ' + esc(r.attribute) + ': ' + esc(r.value || '') : '') + '</b><br>' : '') + esc(String(v).slice(0, 160)) + (r.disabled ? ' <span class="dim">(disabled)</span>' : ''); } },
+          { key: 'origin', label: 'Source', fmt: function (v, r) { return origin(r) + ' ' + sens(r); } },
+          { key: 'confidence', label: 'Conf.', fmt: function (v) { return pct(v); } },
+          { key: 'verification', label: 'Status', fmt: function (v, r) { return verif(r); } },
+          f.q ? { key: 'score', label: 'Score', fmt: function (v, r) { return '<span title="relevance ' + r.why.relevance + ' · recency ' + r.why.recency + ' · confidence ' + r.why.confidence + ' · source ' + r.why.authority + '">' + esc(v) + '</span>'; } }
+              : { key: 'updated', label: 'Updated', fmt: function (v) { return esc(OS.ui.when(v)); } }
+        ], { onRow: function (r) { return "location.hash='/os/twin/memory/" + r.id + "'"; }, search: !f.q,
+          empty: f.q ? 'No memory matches. Try fewer words.' : 'No memories yet. Press "Add memory", or turn on automatic memories under Privacy so finished experiments, decisions and milestones are recorded.' });
+      });
+    }
+    function memoryDetail(id) {
+      var st = OS.load('twin.memory', { id: id });
+      return '<p><a href="#/os/twin/memory">← All memories</a></p>' + OS.ui.view(st, function (m) {
+        var info = OS.ui.kv({ Layer: m.layer, 'Came from': m.origin === 'user' ? 'You (user-supplied)' : m.origin === 'inferred' ? 'AI-inferred observation' : 'Recorded event / record',
+          Source: m.source, Confidence: pct(m.confidence), Sensitivity: m.sensitivity, Verification: m.verification, 'Keep for': m.retention,
+          Expires: m.expiresAt ? OS.ui.when(m.expiresAt) : 'never', Created: OS.ui.when(m.created), Updated: OS.ui.when(m.updated),
+          'Edited by you': m.editedByUser ? 'yes' : '', 'Source event': m.sourceEvent || '', Tags: (m.tags || []).join(', '), Disabled: m.disabled ? 'yes (not used in answers)' : '' });
+        var rel = (m.relatedRecords || []).length ? '<h3 class="label" style="margin-top:12px">Related</h3>' + m.relatedRecords.map(function (r) {
+          return '<div>' + (/^tw__/.test(r.id) ? '<a href="#/os/twin/memory/' + esc(r.id) + '">' + esc(r.id) + '</a>' : esc(r.id)) + ' ' + esc(r.text) + '</div>'; }).join('') : '';
+        var hist = (m.events || []).length ? '<h3 class="label" style="margin-top:12px">History</h3>' + m.events.map(function (e) {
+          return '<div class="dim" style="font-size:12px">' + esc(OS.ui.when(e.created)) + ' · ' + esc(e.type) + (e.payload.fields ? ' · ' + esc(e.payload.fields.join(', ')) + ' (was: ' + esc((e.payload.before || []).join(' | ')) + ')' : '') + '</div>'; }).join('') : '';
+        var acts = '<div class="os-row" style="margin-top:12px">' +
+          '<button class="os-btn" onclick="TWV.patch(this,\'' + m.id + '\',{verification:\'verified\'})">Mark verified</button>' +
+          '<button class="os-btn" onclick="TWV.patch(this,\'' + m.id + '\',{verification:\'disputed\'})">Mark wrong (disputed)</button>' +
+          '<button class="os-btn" onclick="TWV.patch(this,\'' + m.id + '\',{disabled:' + (!m.disabled) + '})">' + (m.disabled ? 'Enable' : 'Disable') + '</button>' +
+          '<button class="os-btn danger" onclick="TWV.del(this,\'' + m.id + '\')">Delete</button></div>';
+        return '<div class="tw-two"><div class="card"><h3 class="label">Edit memory</h3>' +
+          OS.ui.form('twedit', memFields(m), 'Save changes', "TWV.save('" + m.id + "')") + '</div><div class="card"><h3 class="label">Provenance</h3>' +
+          '<div class="os-row" style="margin-bottom:8px">' + origin(m) + sens(m) + verif(m) + '</div>' + info + acts + rel + hist + '</div></div>';
+      });
+    }
+
+    // ---------- profile ----------
+    function profileView() {
+      return OS.ui.view(OS.load('twin.profile'), function (list) {
+        return '<p class="dim">Your own words about yourself. Disable a section to keep it but stop the twin from using it; clear it to delete it.</p><div class="os-grid">' + list.map(function (s) {
+          return '<div class="card"><h3 class="label">' + esc(s.label) + '</h3><div class="os-form"><textarea id="os-f-twp-' + s.section + '" rows="4">' + esc(s.content) + '</textarea>' +
+            '<label class="os-row" style="display:flex;font-size:12px"><input type="checkbox" id="os-f-twp-on-' + s.section + '" style="width:auto"' + (s.enabled ? ' checked' : '') + '> use this section in answers and insights</label>' +
+            '<div class="os-row"><button class="os-btn primary" onclick="TWV.saveProf(this,\'' + s.section + '\')">Save</button>' +
+            (s.content ? '<button class="os-btn danger" onclick="TWV.clearProf(this,\'' + s.section + '\')">Clear</button>' : '') +
+            (s.updated ? '<span class="dim" style="font-size:12px">updated ' + esc(OS.ui.when(s.updated)) + '</span>' : '') + '</div></div></div>';
+        }).join('') + '</div>';
+      });
+    }
+
+    // ---------- knowledge graph: force-directed or radial layout, drawn as plain SVG ----------
+    function layout(nodes, edges, mode, W, H) {
+      var n = nodes.length, idx = {}, P = nodes.map(function (nd, i) {
+        idx[nd.id] = i;
+        var a = i * 2.39996, r = 18 + 14 * Math.sqrt(i); // golden-angle spiral: deterministic, no random jumps between repaints
+        return { x: W / 2 + r * Math.cos(a), y: H / 2 + r * Math.sin(a), dx: 0, dy: 0 };
+      });
+      var E = edges.map(function (e) { return [idx[e.from], idx[e.to]]; }).filter(function (p) { return p[0] != null && p[1] != null; });
+      if (mode === 'radial') { // you at the center, direct links on the first ring, the rest on the second, grouped by type
+        var depth = {}, me = idx.me == null ? 0 : idx.me;
+        depth[me] = 0;
+        E.forEach(function (p) { if (p[0] === me) depth[p[1]] = 1; if (p[1] === me) depth[p[0]] = 1; });
+        var rings = [[], []];
+        nodes.forEach(function (nd, i) { if (i !== me) rings[depth[i] === 1 ? 0 : 1].push(i); });
+        P[me] = { x: W / 2, y: H / 2 };
+        rings.forEach(function (ring, k) {
+          ring.sort(function (a, b) { return TYPES.indexOf(nodes[a].type) - TYPES.indexOf(nodes[b].type) || (nodes[a].label < nodes[b].label ? -1 : 1); });
+          var R = Math.min(W, H) * (k ? 0.45 : 0.26);
+          ring.forEach(function (i, j) { var a = 2 * Math.PI * j / ring.length - Math.PI / 2; P[i] = { x: W / 2 + R * Math.cos(a), y: H / 2 + R * Math.sin(a) }; });
+        });
+        return P;
+      }
+      var iters = n > 150 ? 90 : 220, k = Math.sqrt(W * H / Math.max(1, n)) * 0.55, temp = W / 8;
+      for (var it = 0; it < iters; it++) {
+        for (var i = 0; i < n; i++) { P[i].dx = 0; P[i].dy = 0; }
+        for (i = 0; i < n; i++) for (var j = i + 1; j < n; j++) {
+          var dx = P[i].x - P[j].x, dy = P[i].y - P[j].y, d2 = dx * dx + dy * dy || 0.01, f = k * k / d2;
+          P[i].dx += dx * f; P[i].dy += dy * f; P[j].dx -= dx * f; P[j].dy -= dy * f;
+        }
+        E.forEach(function (p) {
+          var a = P[p[0]], b = P[p[1]], dx = a.x - b.x, dy = a.y - b.y, d = Math.sqrt(dx * dx + dy * dy) || 0.01, f = d / k;
+          a.dx -= dx * f; a.dy -= dy * f; b.dx += dx * f; b.dy += dy * f;
+        });
+        for (i = 0; i < n; i++) {
+          var p = P[i];
+          p.dx += (W / 2 - p.x) * 0.02; p.dy += (H / 2 - p.y) * 0.02; // gravity keeps islands on screen
+          var m = Math.sqrt(p.dx * p.dx + p.dy * p.dy) || 1, s = Math.min(m, temp) / m;
+          p.x = Math.max(20, Math.min(W - 20, p.x + p.dx * s)); p.y = Math.max(20, Math.min(H - 20, p.y + p.dy * s));
+        }
+        temp *= 0.97;
+      }
+      return P;
+    }
+    function graphView() {
+      var st = OS.load('twin.graph', {});
+      var shown = OS.state.twTypes = OS.state.twTypes || TYPES.slice(), mode = OS.state.twMode || 'force', zoom = OS.state.twZoom || 1, sel = OS.state.twSel || '';
+      return OS.ui.view(st, function (g) {
+        var nodes = g.nodes.filter(function (n) { return n.id === 'me' || shown.indexOf(n.type) >= 0; }), ok = {};
+        nodes.forEach(function (n) { ok[n.id] = 1; });
+        var edges = g.edges.filter(function (e) { return ok[e.from] && ok[e.to]; }), W = 900, H = 560;
+        var ck = mode + '|' + nodes.map(function (n) { return n.id; }).join(',') + '|' + edges.length;
+        if (!OS.state.twPos || OS.state.twPos.k !== ck) OS.state.twPos = { k: ck, P: layout(nodes, edges, mode, W, H) };
+        var P = OS.state.twPos.P, at = {};
+        nodes.forEach(function (n, i) { at[n.id] = P[i]; });
+        var vw = W / zoom, vh = H / zoom, vx = (W - vw) / 2, vy = (H - vh) / 2;
+        var svg = '<svg class="tw-graph" viewBox="' + [vx, vy, vw, vh].join(' ') + '" role="img" aria-label="Knowledge graph with ' + nodes.length + ' entities and ' + edges.length + ' relations">' +
+          edges.map(function (e) { var a = at[e.from], b = at[e.to], hot = sel && (e.from === sel || e.to === sel);
+            return '<line x1="' + a.x.toFixed(1) + '" y1="' + a.y.toFixed(1) + '" x2="' + b.x.toFixed(1) + '" y2="' + b.y.toFixed(1) + '"' + (hot ? ' class="hot"' : '') + '><title>' + esc(e.rel.replace(/_/g, ' ')) + '</title></line>'; }).join('') +
+          nodes.map(function (n) { var p = at[n.id], r = n.id === 'me' ? 11 : 4 + Math.min(8, n.degree || 0);
+            var label = n.id === 'me' || n.id === sel || (n.degree || 0) >= 3 || nodes.length <= 60;
+            return '<circle tabindex="0" role="button" aria-label="' + esc(n.type + ': ' + n.label) + '" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r + '" fill="' + cvar(COLOR[n.type] || 'gray') + '"' +
+              (n.id === sel ? ' class="sel"' : '') + ' onclick="TWV.sel(\'' + esc(n.id).replace(/\\/g, '') + '\')" onkeydown="if(event.key===\'Enter\')this.onclick()"><title>' + esc(n.type + ': ' + n.label) + '</title></circle>' +
+              (label ? '<text x="' + (p.x + r + 3).toFixed(1) + '" y="' + (p.y + 3).toFixed(1) + '">' + esc(n.label.slice(0, 28)) + '</text>' : ''); }).join('') + '</svg>';
+        var legend = '<div class="tw-legend" style="margin-bottom:8px">' + TYPES.map(function (t) {
+          return '<label><input type="checkbox" style="width:auto"' + (shown.indexOf(t) >= 0 ? ' checked' : '') + ' onchange="TWV.type(\'' + t + '\',this.checked)"><span class="tw-dot" style="background:' + cvar(COLOR[t]) + '"></span>' + t + '</label>';
+        }).join('') + '</div>';
+        var bar = '<div class="os-row" style="justify-content:space-between;margin-bottom:8px"><span class="dim">' + nodes.length + ' entities · ' + edges.length + ' relations' +
+          (g.total > g.nodes.length ? ' · showing the ' + g.nodes.length + ' best-connected of ' + g.total : '') + '</span><span class="os-row">' +
+          '<button class="os-btn" onclick="TWV.mode(\'' + (mode === 'force' ? 'radial' : 'force') + '\')">' + (mode === 'force' ? 'Radial layout' : 'Force layout') + '</button>' +
+          '<button class="os-btn" aria-label="Zoom in" onclick="TWV.zoom(1.25)">+</button><button class="os-btn" aria-label="Zoom out" onclick="TWV.zoom(0.8)">−</button></span></div>';
+        var side;
+        if (sel && at[sel]) {
+          var nd = nodes.filter(function (n) { return n.id === sel; })[0], name = function (id) { var x = nodes.filter(function (n) { return n.id === id; })[0]; return x ? x.label : id; };
+          var links = edges.filter(function (e) { return e.from === sel || e.to === sel; });
+          side = '<div class="card"><h3 class="label">' + esc(nd.type) + '</h3><b>' + esc(nd.label) + '</b><p class="dim" style="font-size:12px">Sources: ' + esc((nd.sources || []).join(', ')) + '</p>' +
+            (links.length ? links.map(function (e) { return '<div style="font-size:13px;padding:3px 0">' + (e.from === sel ? esc(e.rel.replace(/_/g, ' ')) + ' → <a href="javascript:TWV.sel(\'' + esc(e.to).replace(/\\/g, '') + '\')">' + esc(name(e.to)) + '</a>' :
+              '<a href="javascript:TWV.sel(\'' + esc(e.from).replace(/\\/g, '') + '\')">' + esc(name(e.from)) + '</a> ' + esc(e.rel.replace(/_/g, ' ')) + ' →') + ' <span class="dim">(' + esc(e.source) + ')</span></div>'; }).join('') : OS.ui.empty('No relations.')) +
+            '<button class="os-btn" onclick="TWV.sel(\'\')">Clear selection</button></div>';
+        } else side = '<div class="card"><h3 class="label">How it is built</h3><p style="font-size:13px">From memories that name an entity type, relations you add, your applications and cold emails, ' +
+          'deadline-like calendar events in the next 14 days, and records of the other OS modules once they are installed. Restricted memories never appear. Click a node to see its relations.</p></div>';
+        side += '<div class="card" style="margin-top:14px"><h3 class="label">Add a relation</h3>' + OS.ui.form('twrel', [
+          { name: 'fromType', label: 'From type', type: 'select', options: TYPES, value: 'skill' }, { name: 'fromName', label: 'From', required: true },
+          { name: 'rel', label: 'Relation', type: 'select', options: RELS.map(function (r) { return { value: r, label: r.replace(/_/g, ' ') }; }), value: 'supports' },
+          { name: 'toType', label: 'To type', type: 'select', options: TYPES, value: 'project' }, { name: 'toName', label: 'To', required: true }], 'Add relation', 'TWV.addRel()') +
+          OS.ui.view(OS.load('twin.relations'), function (rs) {
+            return rs.length ? '<div style="margin-top:10px">' + rs.map(function (r) { return '<div class="os-row" style="font-size:12px;justify-content:space-between"><span>' + esc(r.fromName) + ' ' + esc(r.rel.replace(/_/g, ' ')) + ' ' + esc(r.toName) + '</span>' +
+              '<button class="os-btn danger" style="padding:3px 8px" onclick="TWV.delRel(this,\'' + r.id + '\')">Delete</button></div>'; }).join('') + '</div>' : '';
+          }) + '</div>';
+        return (g.errors && g.errors.length ? '<div class="os-err">Some sources failed: ' + esc(g.errors.join(' · ')) + '</div>' : '') +
+          '<div class="tw-two"><div>' + bar + legend + svg + '</div><div>' + side + '</div></div>';
+      });
+    }
+
+    // ---------- conflicts ----------
+    function conflictsView() {
+      return OS.ui.view(OS.load('twin.conflicts'), function (list) {
+        return '<p class="dim">Memories about the same subject and attribute that disagree. The twin never picks a winner for you: mark the wrong one disputed, edit it, or delete it.</p>' +
+          (list.length ? list.map(function (c) {
+            return '<div class="card" style="margin-bottom:12px"><h3 class="label">' + esc(c.subject) + ' · ' + esc(c.attribute) + '</h3>' + OS.ui.table('twc-' + c.key.replace(/[^a-z0-9]/g, ''), c.memories, [
+              { key: 'value', label: 'Value', fmt: function (v) { return '<b>' + esc(v) + '</b>'; } }, { key: 'text', label: 'Memory' },
+              { key: 'origin', label: 'Source', fmt: function (v, r) { return origin(r) + '<div class="dim" style="font-size:11px">' + esc(r.source || '') + '</div>'; } },
+              { key: 'confidence', label: 'Conf.', fmt: function (v) { return pct(v); } }, { key: 'updated', label: 'Updated', fmt: function (v) { return esc(OS.ui.when(v)); } },
+              { key: 'id', label: '', fmt: function (v) { return '<span class="os-row"><button class="os-btn" onclick="event.stopPropagation();TWV.patch(this,\'' + v + '\',{verification:\'disputed\'})">This one is wrong</button>' +
+                '<a class="os-btn" href="#/os/twin/memory/' + v + '" onclick="event.stopPropagation()">Edit</a></span>'; } }], { search: false }) + '</div>';
+          }).join('') : OS.ui.empty('No conflicts. Give memories a subject, attribute and value and the twin will flag any that disagree.'));
+      });
+    }
+
+    // ---------- privacy ----------
+    function privacyView() {
+      var st = OS.load('twin.settings'), mem = OS.load('twin.memories', { includeDisabled: true, limit: 2000 });
+      return OS.ui.view(st, function (s) {
+        var integ = [['calendar', 'Calendar (deadlines, clashes, free time)'], ['applications', 'Internship applications'], ['outreach', 'Cold emails / contacts'],
+          ['tasks', 'Sheet to-do items'], ['modules', 'Other OS modules (research, decisions, career)']];
+        var counts = '';
+        if (mem.data) {
+          var by = function (k) { var o = {}; mem.data.forEach(function (m) { o[m[k] || '—'] = (o[m[k] || '—'] || 0) + 1; }); return Object.keys(o).map(function (x) { return x + ': ' + o[x]; }).join(' · ') || 'none'; };
+          counts = '<div class="card"><h3 class="label">What the twin holds</h3>' + OS.ui.kv({ Memories: mem.data.length, 'By source': by('origin'), 'By sensitivity': by('sensitivity'), 'By layer': by('layer') }) + '</div>';
+        }
+        return '<div class="os-grid"><div class="card"><h3 class="label">Permissions</h3><div class="os-form">' +
+          '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tws-auto" style="width:auto"' + (s.autoMemory ? ' checked' : '') + '> Create memories automatically from events (experiment completed, decision outcome, milestone, skill update). Off by default; no AI involved.</label>' +
+          '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tws-priv" style="width:auto"' + (s.aiUsePrivate ? ' checked' : '') + '> Let AI answers use <b>private</b> memories (restricted ones never leave the sheet).</label>' +
+          '<b style="font-size:12px;color:var(--muted)">Sources the twin may read</b>' + integ.map(function (x) {
+            return '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tws-i-' + x[0] + '" style="width:auto"' + (s.integrations[x[0]] ? ' checked' : '') + '> ' + esc(x[1]) + '</label>'; }).join('') +
+          '<div class="os-row"><button class="os-btn primary" onclick="TWV.saveSettings(this)">Save permissions</button></div></div></div>' + counts +
+          '<div class="card"><h3 class="label">Your data</h3><p style="font-size:13px">Export everything the twin stores as JSON, or delete all of it. A full reset is an approval: it only happens after you approve it under Overview › Waiting for your approval.</p>' +
+          '<p class="dim" style="font-size:12px">The twin never infers health conditions, diagnoses or other sensitive traits; inferred memories that try are refused. Nothing is shared outside this dashboard without your approval.</p>' +
+          '<div class="os-row"><button class="os-btn" onclick="TWV.exportAll(this)">Export JSON</button><button class="os-btn danger" onclick="TWV.reset(this)">Delete everything…</button></div>' +
+          (OS.state.twResetMsg ? '<p class="os-badge warn" style="margin-top:8px">' + esc(OS.state.twResetMsg) + '</p>' : '') + '</div></div>';
+      });
+    }
+
+    // ---------- actions ----------
+    window.TWV = {
+      dismiss: function (btn, n) { var k = OS.state.twShown[n].key; OS.act(btn, function () { return OS.call('twin.insightDismiss', { key: k, days: 7 }).then(function () { OS.state.twAllData = null; OS.invalidate('twin.insights'); }); }); },
+      refresh: function (btn) { OS.act(btn, function () { return OS.call('twin.insights', { force: true }).then(function (r) { OS.state['twin.insights{}'] = { at: Date.now(), data: r }; OS.state.twAllData = null; }); }); },
+      allInsights: function () {
+        OS.state.twAll = !OS.state.twAll;
+        if (OS.state.twAll && !OS.state.twAllData) OS.call('twin.insights', { all: true }).then(function (r) { OS.state.twAllData = r; OS.rerender(); });
+        OS.rerender();
+      },
+      ask: function (btn) {
+        var q = document.getElementById('os-f-twask').value.trim();
+        if (!q) return;
+        OS.state.twAskQ = q; OS.state.twAsk = { loading: true }; OS.rerender();
+        OS.call('twin.ask', { question: q }).then(function (r) { OS.state.twAsk = r; OS.rerender(); })
+          .catch(function (e) { OS.state.twAsk = { error: String(e && e.message || e) }; OS.rerender(); });
+      },
+      filter: function () {
+        OS.state.twF = { q: document.getElementById('os-f-twf-q').value.trim(), layer: document.getElementById('os-f-twf-layer').value, origin: document.getElementById('os-f-twf-origin').value };
+        document.activeElement && document.activeElement.blur && document.activeElement.blur();
+        OS.rerender();
+      },
+      addForm: function () { OS.ui.modal('Add a memory', OS.ui.form('twadd', memFields(null), 'Save memory', 'TWV.add()')); },
+      add: function () {
+        var v = readMem('twadd'), f = document.getElementById('twadd');
+        OS.act(f.querySelector('button[type=submit]'), function () { return OS.call('twin.memoryAdd', v).then(function () { OS.ui.close(); done(); }); });
+      },
+      save: function (id) {
+        var v = readMem('twedit'), f = document.getElementById('twedit');
+        OS.act(f.querySelector('button[type=submit]'), function () { return OS.call('twin.memoryUpdate', { id: id, patch: v }).then(done); });
+      },
+      patch: function (btn, id, p) { OS.act(btn, function () { return OS.call('twin.memoryUpdate', { id: id, patch: p }).then(done); }); },
+      del: function (btn, id) {
+        if (!confirm('Delete this memory for good?')) return;
+        OS.act(btn, function () { return OS.call('twin.memoryDelete', { id: id }).then(function () { location.hash = '/os/twin/memory'; done(); }); });
+      },
+      saveProf: function (btn, sec) {
+        var c = document.getElementById('os-f-twp-' + sec).value, on = document.getElementById('os-f-twp-on-' + sec).checked;
+        OS.act(btn, function () { return OS.call('twin.profileSave', { section: sec, content: c, enabled: on }).then(done); });
+      },
+      clearProf: function (btn, sec) {
+        if (!confirm('Clear this section?')) return;
+        OS.act(btn, function () { return OS.call('twin.profileSave', { section: sec, content: '' }).then(done); });
+      },
+      sel: function (id) { OS.state.twSel = id; OS.rerender(); },
+      type: function (t, on) { var s = OS.state.twTypes.filter(function (x) { return x !== t; }); if (on) s.push(t); OS.state.twTypes = s; OS.rerender(); },
+      mode: function (m) { OS.state.twMode = m; OS.rerender(); },
+      zoom: function (f) { OS.state.twZoom = Math.max(0.5, Math.min(4, (OS.state.twZoom || 1) * f)); OS.rerender(); },
+      addRel: function () {
+        var v = OS.ui.read('twrel'), f = document.getElementById('twrel');
+        OS.act(f.querySelector('button[type=submit]'), function () { return OS.call('twin.relationAdd', v).then(done); });
+      },
+      delRel: function (btn, id) { OS.act(btn, function () { return OS.call('twin.relationDelete', { id: id }).then(done); }); },
+      saveSettings: function (btn) {
+        var integ = {};
+        ['calendar', 'applications', 'outreach', 'tasks', 'modules'].forEach(function (k) { integ[k] = document.getElementById('os-f-tws-i-' + k).checked; });
+        var a = { autoMemory: document.getElementById('os-f-tws-auto').checked, aiUsePrivate: document.getElementById('os-f-tws-priv').checked, integrations: integ };
+        OS.act(btn, function () { return OS.call('twin.settingsSave', a).then(done); });
+      },
+      exportAll: function (btn) {
+        OS.act(btn, function () {
+          return OS.call('twin.export', {}).then(function (d) {
+            var url = URL.createObjectURL(new Blob([JSON.stringify(d, null, 1)], { type: 'application/json' })), a = document.createElement('a');
+            a.href = url; a.download = 'digital-twin-' + new Date().toISOString().slice(0, 10) + '.json';
+            document.body.appendChild(a); a.click(); a.remove();
+            setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+          });
+        });
+      },
+      reset: function (btn) {
+        if (!confirm('Request deletion of ALL Digital Twin data? Nothing is deleted until you approve it on the Overview page.')) return;
+        OS.act(btn, function () { return OS.call('twin.reset', {}).then(function (ap) { OS.state.twResetMsg = 'Deletion requested (' + ap.id + '). Approve it under Overview › Waiting for your approval.'; OS.invalidate('overview.'); }); });
+      }
+    };
+
+    OS.register({ id: 'twin', name: 'Digital Twin', order: 5, render: function (sub, args) {
+      var body = sub === 'memory' ? (args[0] ? memoryDetail(args[0]) : memoryList()) : sub === 'profile' ? profileView() : sub === 'graph' ? graphView()
+        : sub === 'conflicts' ? conflictsView() : sub === 'privacy' ? privacyView() : insightsView();
+      return tabs(sub) + body;
+    } });
+    [['twin.insights', 'Twin: recommended actions', '', 'insights priorities proactive'], ['twin.memory', 'Twin: browse memories', 'memory', 'memory facts notes'],
+      ['twin.profile', 'Twin: edit my profile', 'profile', 'profile goals skills preferences'], ['twin.graph', 'Twin: knowledge graph', 'graph', 'graph entities relations network'],
+      ['twin.conflicts', 'Twin: conflicting memories', 'conflicts', 'conflict contradiction'], ['twin.privacy', 'Twin: privacy, export, reset', 'privacy', 'privacy export delete permissions']
+    ].forEach(function (c) { OS.command({ id: c[0], title: c[1], group: 'Navigation', keywords: c[3], level: 'read', run: function () { location.hash = '/os/twin' + (c[2] ? '/' + c[2] : ''); } }); });
+    OS.command({ id: 'twin.add', title: 'Remember something (add a memory)', group: 'Actions', keywords: 'note fact remember memory add', level: 'internal',
+      run: function () { location.hash = '/os/twin/memory'; setTimeout(TWV.addForm, 50); } });
+    OS.command({ id: 'twin.ask', title: 'Ask my twin a planning question', group: 'AI', keywords: 'prioritize plan week advice', level: 'internal',
+      run: function () { location.hash = '/os/twin'; setTimeout(function () { var t = document.getElementById('os-f-twask'); if (t) t.focus(); }, 80); } });
+  })();
+</script>
+
+<style>
+  /* Personal OS overview (claude1 2026-12-07): customizable widgets fed by each module's read functions */
+  .ov-w { display: grid; gap: 6px; align-content: start; }
+  .ov-it { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .ov-it:last-child { border-bottom: 0; }
+  .ov-it a { color: var(--text); }
+  .ov-it .s { color: var(--dim); font: 11px var(--mono); white-space: nowrap; }
+  .ov-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .ov-n { font: 600 12px var(--mono); color: var(--muted); }
+  .ov-edit { display: grid; gap: 6px; }
+  .ov-edit-row { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+  .ov-edit-row input[type=number] { width: 64px; }
+</style>
+<script>
+  // ======================= Personal OS · Overview =======================
+  (function () {
+    var MODULE_OF = { 'career.milestones': 'Career Roadmap', 'research.projects': 'Research Lab', 'research.experiments': 'Research Lab',
+      'decisions.pending': 'Decision Journal', 'decisions.reviews': 'Decision Journal', 'automation.runs': 'Automation Builder', 'hub.health': 'API Hub',
+      'twin.insights': 'Digital Twin', 'core.approvals': 'core' };
+    function itemHtml(w, x) {
+      var when = x.when ? OS.ui.when(x.when) : '';
+      var title = x.href ? '<a href="' + esc(x.href) + '">' + esc(x.title) + '</a>' : esc(x.title);
+      var extra = '';
+      if (w.id === 'recommended' && x.urgency != null) extra = OS.ui.badge(x.urgency >= 0.75 ? 'urgent' : x.urgency >= 0.5 ? 'soon' : 'later', x.urgency >= 0.75 ? 'bad' : x.urgency >= 0.5 ? 'warn' : 'info');
+      if (w.id === 'approvals') extra = '<span class="os-row"><button class="os-btn primary" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:true}).then(function(){OS.invalidate(\'overview.\')})})">Approve</button>' +
+        '<button class="os-btn" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:false}).then(function(){OS.invalidate(\'overview.\')})})">Reject</button></span>';
+      if (w.id === 'integrations' && x.sub) extra = OS.ui.badge(x.sub, /ok|healthy|connected/i.test(x.sub) ? 'ok' : /fail|error|down/i.test(x.sub) ? 'bad' : 'info');
+      return '<div class="ov-it"><span style="min-width:0">' + title + (x.error ? '<div class="os-err" style="margin:2px 0 0">' + esc(x.error) + '</div>' : '') + '</span>' +
+        '<span class="os-row" style="flex:none">' + (extra || (x.sub ? '<span class="s">' + esc(x.sub) + '</span>' : '')) + (when ? '<span class="s">' + esc(when) + '</span>' : '') + '</span></div>';
+    }
+    function widget(w) {
+      var body;
+      if (!w.installed) body = OS.ui.empty('The ' + (MODULE_OF[w.fn] || w.fn.split('.')[0]) + ' module is not installed yet. This fills in once it registers ' + w.fn + '.');
+      else if (w.error) body = '<div class="os-err">' + esc(w.error) + '</div>';
+      else if (!w.items.length) body = OS.ui.empty(w.id === 'recommended' ? 'Nothing needs attention right now. Insights come from your calendar, applications, cold emails, tasks and twin memories.' :
+        w.id === 'approvals' ? 'Nothing is waiting for approval.' : 'Nothing here yet.');
+      else body = w.items.map(function (x) { return itemHtml(w, x); }).join('');
+      var head = '<div class="ov-head"><a href="' + esc(w.href) + '"><h3 class="label" style="margin:0">' + esc(w.title) + '</h3></a>' +
+        (w.installed && !w.error ? '<span class="ov-n">' + (w.total > w.items.length ? w.items.length + ' of ' + w.total : String(w.total)) + '</span>' : '') + '</div>';
+      return '<div class="card ov-w">' + head + body + '</div>';
+    }
+    function editor(lay) {
+      var ed = OS.state.ovDraft = OS.state.ovDraft || { order: lay.order.slice(), hidden: lay.hidden.slice(), settings: JSON.parse(JSON.stringify(lay.settings || {})) };
+      var byId = {}; lay.widgets.forEach(function (w) { byId[w.id] = w; });
+      return '<div class="card ov-edit"><h3 class="label">Customize widgets</h3>' + ed.order.map(function (id, i) {
+        var w = byId[id], lim = (ed.settings[id] || {}).limit || 5;
+        return '<div class="ov-edit-row"><span>' + esc(w.title) + (w.installed ? '' : ' <span class="dim">(module not installed yet)</span>') + '</span>' +
+          '<button class="os-btn" aria-label="Move ' + esc(w.title) + ' up" ' + (i ? '' : 'disabled') + ' onclick="OVV.move(' + i + ',-1)">↑</button>' +
+          '<button class="os-btn" aria-label="Move ' + esc(w.title) + ' down" ' + (i < ed.order.length - 1 ? '' : 'disabled') + ' onclick="OVV.move(' + i + ',1)">↓</button>' +
+          '<label class="os-row" style="font-size:12px"><input type="checkbox" ' + (ed.hidden.indexOf(id) < 0 ? 'checked' : '') + ' onchange="OVV.toggle(\'' + id + '\',this.checked)"> show</label>' +
+          '<label class="os-form" style="display:flex;align-items:center;gap:6px;font-size:12px">rows <input id="os-f-ov-' + id + '" type="number" min="1" max="20" value="' + lim + '" onchange="OVV.limit(\'' + id + '\',this.value)"></label></div>';
+      }).join('') + '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="OVV.save(this)">Save layout</button><button class="os-btn" onclick="OVV.edit(false)">Cancel</button></div></div>';
+    }
+    window.OVV = {
+      edit: function (on) { OS.state.ovEditing = on; OS.state.ovDraft = null; OS.rerender(); },
+      move: function (i, d) { var o = OS.state.ovDraft.order, x = o[i]; o[i] = o[i + d]; o[i + d] = x; OS.rerender(); },
+      toggle: function (id, show) { var h = OS.state.ovDraft.hidden.filter(function (x) { return x !== id; }); if (!show) h.push(id); OS.state.ovDraft.hidden = h; },
+      limit: function (id, v) { OS.state.ovDraft.settings[id] = { limit: Math.max(1, Math.min(20, +v || 5)) }; },
+      save: function (btn) {
+        var d = OS.state.ovDraft;
+        OS.act(btn, function () { return OS.call('overview.saveLayout', d).then(function () { OS.state.ovEditing = false; OS.state.ovDraft = null; OS.invalidate('overview.'); }); });
+      }
+    };
+    OS.register({ id: 'overview', name: 'Overview', order: 0, render: function () {
+      var lay = OS.load('overview.layout'), data = OS.load('overview.data');
+      var top = '<div class="os-row" style="justify-content:space-between;margin-bottom:12px"><span class="dim">Every number here is read from stored records. Press Ctrl+K (⌘K) anywhere to search or run a command.</span>' +
+        '<span class="os-row"><button class="os-btn" onclick="OS.invalidate(\'overview.\');OS.rerender()">Refresh</button><button class="os-btn" onclick="OVV.edit(' + (OS.state.ovEditing ? 'false' : 'true') + ')">' + (OS.state.ovEditing ? 'Close editor' : 'Customize') + '</button></span></div>';
+      var ed = OS.state.ovEditing && lay.data ? editor(lay.data) : '';
+      return top + ed + OS.ui.view(data, function (d) {
+        return d.widgets.length ? '<div class="os-grid">' + d.widgets.map(widget).join('') + '</div>' : OS.ui.empty('Every widget is hidden. Press Customize to show some.');
+      });
+    } });
+    OS.command({ id: 'overview.customize', title: 'Customize the OS overview widgets', group: 'Actions', keywords: 'dashboard widgets layout reorder hide', level: 'internal',
+      run: function () { location.hash = '/os/overview'; OVV.edit(true); } });
+  })();
+</script>
+
+<style>
+  /* Universal command bar (Module 6, claude1 2026-12-07): Ctrl+K / Cmd+K or the floating search button, on every page */
+  .cmdk-fab { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 6; width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--line); background: rgba(16, 22, 32, .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); display: grid; place-items: center; cursor: pointer; }
+  .cmdk-fab:focus-visible, .cmdk-it:focus-visible, .cmdk-mode:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .cmdk-fab svg, .cmdk-in svg { width: 20px; height: 20px; }
+  @media (max-width: 720px) { .cmdk-fab { right: 12px; bottom: calc(88px + env(safe-area-inset-bottom)); } }
+  .cmdk-bg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .5); backdrop-filter: blur(4px); display: grid; place-items: start center; padding: 9vh 12px; }
+  .cmdk { width: min(700px, 100%); max-height: 78vh; display: flex; flex-direction: column; overflow: hidden; background: rgba(18, 24, 35, .97); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 70px rgba(0, 0, 0, .55); }
+  .cmdk-in { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--muted); }
+  .cmdk-in input { flex: 1; min-width: 0; margin: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: 500 16px inherit; }
+  .cmdk-mode { font: 600 11px var(--mono); padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
+  .cmdk-mode.on { color: var(--violet); border-color: color-mix(in srgb, var(--violet) 55%, var(--line)); }
+  .cmdk-list { overflow-y: auto; padding: 6px; }
+  .cmdk-grp { font: 600 11px var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: 10px 10px 4px; }
+  .cmdk-it { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+  .cmdk-it.on { background: #ffffff12; }
+  .cmdk-it .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmdk-it .p { display: block; color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cmdk-it .k { flex: none; font: 600 10px var(--mono); color: var(--dim); }
+  .cmdk-foot { border-top: 1px solid var(--line); padding: 8px 12px; font-size: 11px; color: var(--dim); display: flex; gap: 14px; flex-wrap: wrap; }
+  .cmdk-foot b { font: 600 10px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; }
+  .cmdk-ai { padding: 10px 12px; display: grid; gap: 10px; font-size: 13px; }
+  .cmdk-step { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 4px; }
+  .cmdk-step code { font: 12px var(--mono); color: var(--text); word-break: break-all; }
+  .cmdk-ans { white-space: pre-wrap; line-height: 1.5; }
+</style>
+<script>
+  // ======================= Universal command bar =======================
+  // Sources: navigation (dashboard sections + OS modules), OS.command actions, server search (command.search: twin memories,
+  // every module's *.search, contacts, applications, calendar), suggestions from the twin, and an AI mode that asks the server
+  // orchestrator for a validated plan (command.plan) and runs it (command.execute) only after you confirm any write.
+  // <fuzzy>
+  // fuzzy score of query q against text: every query letter must appear in order; bonuses for word starts, runs and a whole match
+  function cmdFuzzy(q, text) {
+    q = String(q || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    var t = String(text || '').toLowerCase();
+    if (!q) return 1;
+    var score = 0, from = 0, prev = -2;
+    for (var i = 0; i < q.length; i++) {
+      var c = q.charAt(i);
+      if (c === ' ') continue;
+      var at = t.indexOf(c, from);
+      if (at < 0) return 0;
+      var wordStart = at === 0 || /[^a-z0-9]/.test(t.charAt(at - 1));
+      score += 1 + (at === prev + 1 ? 3 : 0) + (wordStart ? 4 : 0);
+      prev = at; from = at + 1;
+    }
+    var whole = t.indexOf(q);
+    if (whole >= 0) score += 10 + (whole === 0 || /[^a-z0-9]/.test(t.charAt(whole - 1)) ? 10 : 0);
+    return score / (1 + t.length / 60);
+  }
+  // </fuzzy>
+  var CMDK = window.CMDK = {
+    open: false, q: '', mode: 'find', sel: 0, items: [], server: {}, gen: 0, timer: null, back: null, ai: null, suggest: null, suggestAt: 0,
+    SEARCH_ICON: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    // recent / frequent: command ids and titles only (never search results or anything secret), in localStorage
+    usage: function () { try { return JSON.parse(localStorage.getItem('cmdk_usage') || '{}'); } catch (e) { return {}; } },
+    remember: function (it) {
+      if (!it.cmd) return;
+      var u = CMDK.usage(), x = u[it.id] || { n: 0 };
+      x.n += 1; x.at = Date.now(); x.title = String(it.title).slice(0, 80);
+      u[it.id] = x;
+      var ids = Object.keys(u).sort(function (a, b) { return u[b].at - u[a].at; });
+      ids.slice(50).forEach(function (id) { delete u[id]; });
+      try { localStorage.setItem('cmdk_usage', JSON.stringify(u)); } catch (e) { /* storage full or blocked: recents are optional */ }
+    },
+    // every local command: navigation + registered OS commands
+    commands: function () {
+      var list = [{ id: 'nav:home', title: 'Home', group: 'Navigation', href: '#/' }];
+      ((window.DATA && DATA.sections) || []).forEach(function (s) { list.push({ id: 'nav:' + s.id, title: s.name, group: 'Navigation', href: '#/' + s.id, keywords: s.kind || '' }); });
+      if (window.OS) {
+        OS.modules.slice().sort(function (a, b) { return (a.order || 50) - (b.order || 50); }).forEach(function (m) {
+          list.push({ id: 'nav:os:' + m.id, title: 'OS · ' + m.name, group: 'Navigation', href: '#/os/' + m.id, keywords: 'personal os ' + m.id });
+        });
+        OS.commands.forEach(function (c) { list.push({ id: 'cmd:' + c.id, title: c.title, group: c.group || 'Actions', keywords: c.keywords || '', level: c.level || 'read', run: c.run }); });
+      }
+      list.push({ id: 'cmd:ai', title: 'Ask AI or run a multi-step command…', group: 'AI', keywords: 'ai ask plan orchestrate', run: function () { CMDK.setMode('ai'); return 'keep'; } });
+      if (typeof load === 'function') list.push({ id: 'cmd:refresh', title: 'Refresh dashboard data', group: 'Actions', keywords: 'reload sync', level: 'read', run: function () { load(); } });
+      list.forEach(function (c) { c.cmd = true; });
+      return list;
+    },
+    build: function () {
+      var q = CMDK.q.trim(), u = CMDK.usage(), here = (location.hash.match(/^#\/os\/([^\/]+)/) || [])[1] || '', out = [];
+      var cmds = CMDK.commands();
+      if (!q) {
+        var recent = cmds.filter(function (c) { return u[c.id]; }).sort(function (a, b) { return u[b.id].at - u[a.id].at; }).slice(0, 4);
+        var freq = cmds.filter(function (c) { return u[c.id] && u[c.id].n >= 3 && recent.indexOf(c) < 0; }).sort(function (a, b) { return u[b.id].n - u[a.id].n; }).slice(0, 4);
+        recent.forEach(function (c) { out.push(CMDK.copy(c, 'Recent')); });
+        freq.forEach(function (c) { out.push(CMDK.copy(c, 'Frequent')); });
+        (CMDK.suggest || []).slice(0, 3).forEach(function (s) { out.push({ id: 'sug:' + s.key, title: s.title, preview: s.action, group: 'Suggested', href: s.href || '#/os/twin' }); });
+        // contextual: the current module's own commands first
+        cmds.filter(function (c) { return here && c.id.indexOf('cmd:' + here + '.') === 0; }).forEach(function (c) { out.push(CMDK.copy(c, 'This page')); });
+        cmds.filter(function (c) { return c.group === 'Navigation'; }).forEach(function (c) { out.push(c); });
+        return out;
+      }
+      cmds.map(function (c) {
+        var s = Math.max(cmdFuzzy(q, c.title), cmdFuzzy(q, c.keywords || '') * 0.6) * (u[c.id] ? 1 + Math.min(u[c.id].n, 10) / 20 : 1);
+        return { c: c, s: s };
+      }).filter(function (x) { return x.s > 0; }).sort(function (a, b) { return b.s - a.s; }).slice(0, 12).forEach(function (x) { out.push(x.c); });
+      var srv = CMDK.server[q];
+      if (srv && srv.groups) srv.groups.forEach(function (g) {
+        if (g.error) out.push({ id: 'err:' + g.module, title: g.module + ' search failed', preview: g.error, group: 'Search · ' + g.module, disabled: true });
+        g.items.forEach(function (it, i) { out.push({ id: 'srv:' + g.module + ':' + (it.id || i), title: it.title, preview: it.preview, href: it.href, group: 'Search · ' + g.module }); });
+      });
+      else if (srv && srv.error) out.push({ id: 'err:search', title: 'Search failed', preview: srv.error, group: 'Search', disabled: true });
+      else if (q.length >= 2) out.push({ id: 'wait:search', title: 'Searching memories, contacts, calendar and modules…', group: 'Search', disabled: true });
+      out.push({ id: 'ai:ask', title: 'Ask AI: “' + q + '”', group: 'AI', run: function () { CMDK.setMode('ai'); CMDK.plan(); return 'keep'; } });
+      return out;
+    },
+    copy: function (c, group) { var x = {}; Object.keys(c).forEach(function (k) { x[k] = c[k]; }); x.group = group; return x; },
+    show: function () {
+      if (CMDK.open) return;
+      CMDK.open = true; CMDK.back = document.activeElement; CMDK.sel = 0;
+      document.body.insertAdjacentHTML('beforeend', '<div class="cmdk-bg" id="cmdk" onclick="if(event.target===this)CMDK.hide()"><div class="cmdk" role="dialog" aria-modal="true" aria-label="Command bar">' +
+        '<div class="cmdk-in">' + CMDK.SEARCH_ICON + '<input id="cmdk-q" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list" placeholder="Search or jump to…" oninput="CMDK.input(this.value)" onkeydown="CMDK.key(event)">' +
+        '<button class="cmdk-mode" id="cmdk-mode" onclick="CMDK.setMode(CMDK.mode===\'ai\'?\'find\':\'ai\')" title="Tab switches mode">AI</button></div>' +
+        '<div class="cmdk-list" id="cmdk-list" role="listbox"></div>' +
+        '<div class="cmdk-foot"><span><b>↑↓</b> move</span><span><b>Enter</b> run</span><span><b>Tab</b> AI mode</span><span><b>Esc</b> close</span><span>Writes always ask first</span></div></div></div>');
+      var inp = document.getElementById('cmdk-q');
+      inp.value = CMDK.q; inp.focus(); inp.select();
+      CMDK.loadSuggestions();
+      CMDK.paint();
+    },
+    hide: function () {
+      var el = document.getElementById('cmdk');
+      if (el) el.remove();
+      CMDK.open = false; CMDK.gen++; // drops any answer still on its way
+      if (CMDK.back && CMDK.back.focus) try { CMDK.back.focus(); } catch (e) { /* element gone */ }
+    },
+    setMode: function (m) {
+      CMDK.mode = m; CMDK.sel = 0;
+      if (m === 'find') CMDK.ai = null;
+      var b = document.getElementById('cmdk-mode'), inp = document.getElementById('cmdk-q');
+      if (b) b.classList.toggle('on', m === 'ai');
+      if (inp) { inp.placeholder = m === 'ai' ? 'Ask or command, e.g. “what is due this week?” — Enter to plan' : 'Search or jump to…'; inp.focus(); }
+      CMDK.paint();
+    },
+    input: function (v) {
+      CMDK.q = v; CMDK.sel = 0;
+      if (CMDK.mode === 'ai') { if (CMDK.ai && CMDK.ai.phase !== 'planning' && CMDK.ai.phase !== 'running') CMDK.ai = null; return CMDK.paint(); }
+      clearTimeout(CMDK.timer);
+      var q = v.trim();
+      if (q.length >= 2 && !CMDK.server[q] && window.OS) CMDK.timer = setTimeout(function () { CMDK.search(q); }, 220);
+      CMDK.paint();
+    },
+    search: function (q) {
+      OS.call('command.search', { q: q, limit: 5 }).then(function (r) { CMDK.server[q] = r; if (CMDK.open && CMDK.q.trim() === q) CMDK.paint(); })
+        .catch(function (e) { CMDK.server[q] = { error: String(e && e.message || e) }; if (CMDK.open) CMDK.paint(); });
+    },
+    loadSuggestions: function () {
+      if (!window.OS || !key || Date.now() - CMDK.suggestAt < 600000) return;
+      CMDK.suggestAt = Date.now();
+      OS.call('twin.insights', {}).then(function (r) { CMDK.suggest = r.items || []; if (CMDK.open && !CMDK.q) CMDK.paint(); }).catch(function () { CMDK.suggest = []; });
+    },
+    key: function (e) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (CMDK.ai && (CMDK.ai.phase === 'planning' || CMDK.ai.phase === 'planned')) return CMDK.cancel(); return CMDK.hide(); }
+      if (e.key === 'Tab') { e.preventDefault(); return CMDK.setMode(CMDK.mode === 'ai' ? 'find' : 'ai'); }
+      if (CMDK.mode === 'ai') { if (e.key === 'Enter') { e.preventDefault(); CMDK.plan(); } return; }
+      var n = CMDK.items.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (!n) return;
+        var d = e.key === 'ArrowDown' ? 1 : -1;
+        for (var k = 0; k < n; k++) { CMDK.sel = (CMDK.sel + d + n) % n; if (!CMDK.items[CMDK.sel].disabled) break; }
+        CMDK.paint();
+        var on = document.querySelector('#cmdk-list .cmdk-it.on'); if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+      } else if (e.key === 'Enter') { e.preventDefault(); CMDK.run(CMDK.sel); }
+    },
+    run: function (i) {
+      var it = CMDK.items[i];
+      if (!it || it.disabled) return;
+      CMDK.remember(it);
+      if (it.href) { CMDK.hide(); location.hash = it.href.replace(/^#/, ''); return; }
+      if (it.run) {
+        var r;
+        try { r = it.run(); } catch (e) { return alert(e.message || e); }
+        if (r !== 'keep') CMDK.hide();
+      }
+    },
+    paint: function () {
+      var list = document.getElementById('cmdk-list');
+      if (!list) return;
+      if (CMDK.mode === 'ai') { CMDK.items = []; list.innerHTML = CMDK.aiHtml(); return; }
+      CMDK.items = CMDK.build();
+      if (CMDK.sel >= CMDK.items.length) CMDK.sel = 0;
+      while (CMDK.items[CMDK.sel] && CMDK.items[CMDK.sel].disabled && CMDK.sel < CMDK.items.length - 1) CMDK.sel++;
+      var last = '', html = '';
+      CMDK.items.forEach(function (it, i) {
+        if (it.group !== last) { html += '<div class="cmdk-grp">' + esc(it.group) + '</div>'; last = it.group; }
+        var lv = it.level && it.level !== 'read' ? ' · ' + it.level : '';
+        html += '<div class="cmdk-it' + (i === CMDK.sel ? ' on' : '') + '" role="option" aria-selected="' + (i === CMDK.sel) + '"' + (it.disabled ? ' aria-disabled="true"' : '') +
+          ' onmousemove="if(CMDK.sel!==' + i + '){CMDK.sel=' + i + ';CMDK.paint()}" onclick="CMDK.run(' + i + ')"><span style="min-width:0"><span class="t">' + esc(it.title) + '</span>' +
+          (it.preview ? '<span class="p">' + esc(it.preview) + '</span>' : '') + '</span><span class="k">' + esc(it.href ? 'open' : it.run ? 'run' + lv : '') + '</span></div>';
+      });
+      list.innerHTML = html || '<div class="os-empty" style="padding:14px">No matches. Press Tab to ask AI instead.</div>';
+    },
+    // ---------- AI mode: plan -> (confirm) -> execute -> verified results ----------
+    plan: function () {
+      var q = CMDK.q.trim();
+      if (!q || (CMDK.ai && (CMDK.ai.phase === 'planning' || CMDK.ai.phase === 'running'))) return;
+      var g = ++CMDK.gen;
+      CMDK.ai = { phase: 'planning', q: q };
+      CMDK.paint();
+      OS.call('command.plan', { q: q }).then(function (h) {
+        if (g !== CMDK.gen) { if (h && h.id && h.status === 'planned') OS.call('command.cancel', { id: h.id }).catch(function () {}); return; }
+        if (h.setup) { CMDK.ai = { phase: 'setup', q: q, text: h.setup }; return CMDK.paint(); }
+        if (h.error) { CMDK.ai = { phase: 'error', q: q, text: h.error }; return CMDK.paint(); }
+        CMDK.ai = { phase: 'planned', q: q, h: h };
+        var runnable = h.steps.filter(function (s) { return !s.error; });
+        if (runnable.length && !h.needsConfirm) return CMDK.exec(false); // read-only: no confirmation needed
+        CMDK.paint();
+      }).catch(function (e) { if (g === CMDK.gen) { CMDK.ai = { phase: 'error', q: q, text: String(e && e.message || e) }; CMDK.paint(); } });
+    },
+    exec: function (confirmed) {
+      var a = CMDK.ai, g = CMDK.gen;
+      if (!a || !a.h) return;
+      CMDK.ai = { phase: 'running', q: a.q, h: a.h };
+      CMDK.paint();
+      OS.call('command.execute', { id: a.h.id, confirm: !!confirmed }).then(function (r) {
+        if (g !== CMDK.gen) return;
+        CMDK.ai = { phase: 'done', q: a.q, h: r };
+        if (window.OS) OS.invalidate(''); // results may have changed module data
+        CMDK.paint();
+      }).catch(function (e) { if (g === CMDK.gen) { CMDK.ai = { phase: 'error', q: a.q, text: String(e && e.message || e) }; CMDK.paint(); } });
+    },
+    cancel: function () {
+      var a = CMDK.ai;
+      CMDK.gen++;
+      if (a && a.h && a.phase === 'planned') OS.call('command.cancel', { id: a.h.id }).catch(function () {});
+      CMDK.ai = { phase: 'cancelled', q: a ? a.q : '' };
+      CMDK.paint();
+    },
+    stepHtml: function (s) {
+      var tone = s.error || s.status === 'failed' ? 'bad' : s.status === 'done' ? 'ok' : s.status === 'awaiting approval' ? 'warn' : s.level === 'read' ? 'info' : 'warn';
+      var res = s.result != null ? '<pre class="os-pre" style="max-height:180px;overflow:auto;margin:4px 0 0">' + esc(JSON.stringify(s.result, null, 1).slice(0, 1500)) + '</pre>' : '';
+      return '<div class="cmdk-step"><div class="os-row"><code>' + esc(s.fn) + '</code>' + OS.ui.badge(s.level || 'invalid', s.level === 'read' ? 'info' : s.level ? 'warn' : 'bad') +
+        (s.status ? OS.ui.badge(s.status, tone) : '') + '</div>' + (s.why ? '<span class="dim">' + esc(s.why) + '</span>' : '') +
+        '<code>' + esc(JSON.stringify(s.args || {})) + '</code>' + (s.error ? '<span class="os-err" style="margin:0">' + esc(s.error) + '</span>' : '') +
+        (s.status === 'awaiting approval' ? '<span class="dim">Approve it under Personal OS › Overview › Waiting for your approval.</span>' : '') + res + '</div>';
+    },
+    aiHtml: function () {
+      var a = CMDK.ai;
+      if (!a) return '<div class="cmdk-ai"><span class="dim">Type a question or a command and press Enter. The AI proposes a plan of tool calls; the server checks every call; ' +
+        'anything that writes waits for your confirmation and anything external (email, outside calendars) becomes an approval.</span>' +
+        '<span class="dim">Examples: “what is due this week?” · “which cold emails have no reply?” · “remember that I prefer morning study blocks”.</span></div>';
+      if (a.phase === 'planning') return '<div class="cmdk-ai"><div class="os-skel" style="width:60%"></div><div class="os-skel" style="width:40%"></div><span class="dim">Planning… Esc cancels.</span></div>';
+      if (a.phase === 'setup') return '<div class="cmdk-ai"><b>AI is not set up</b><span>' + esc(a.text) + '</span><span class="dim">Search and every command above still work without it.</span></div>';
+      if (a.phase === 'error') return '<div class="cmdk-ai"><div class="os-err">' + esc(a.text) + '</div></div>';
+      if (a.phase === 'cancelled') return '<div class="cmdk-ai"><span class="dim">Cancelled. Nothing ran.</span></div>';
+      var h = a.h, steps = a.phase === 'done' ? (h.results || []) : h.steps;
+      var head = '<div><b>' + esc(h.intent || a.q) + '</b>' + (h.reply ? '<div class="dim">' + esc(h.reply) + '</div>' : '') + '</div>';
+      var body = steps.length ? steps.map(CMDK.stepHtml).join('') : '<span class="dim">No tool fits this request.</span>';
+      if (a.phase === 'planned') {
+        var writes = h.steps.filter(function (s) { return !s.error && s.level !== 'read'; }).length;
+        return '<div class="cmdk-ai">' + head + body + '<div class="os-row">' + (h.steps.some(function (s) { return !s.error; }) ?
+          '<button class="os-btn primary" onclick="CMDK.exec(true)">Confirm and run' + (writes ? ' (' + writes + ' change' + (writes > 1 ? 's' : '') + ')' : '') + '</button>' : '') +
+          '<button class="os-btn" onclick="CMDK.cancel()">Cancel</button></div></div>';
+      }
+      if (a.phase === 'running') return '<div class="cmdk-ai">' + head + body + '<span class="dim">Running…</span></div>';
+      return '<div class="cmdk-ai">' + head + (h.answer ? '<div class="cmdk-ans">' + esc(h.answer) + '</div>' : '') + body +
+        '<span class="dim">' + esc(h.status === 'partial' ? 'Some steps failed.' : 'Done.') + (h.costUsd ? ' AI cost $' + h.costUsd.toFixed(4) + '.' : '') + '</span></div>';
+    }
+  };
+  // global shortcut + floating button on every page (mobile included)
+  document.addEventListener('keydown', function (e) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && String(e.key).toLowerCase() === 'k') { e.preventDefault(); if (CMDK.open) CMDK.hide(); else CMDK.show(); }
+  });
+  document.body.insertAdjacentHTML('beforeend', '<button class="cmdk-fab" id="cmdk-fab" aria-label="Search and commands (Ctrl+K)" title="Search and commands (Ctrl+K)" onclick="CMDK.show()">' + CMDK.SEARCH_ICON + '</button>');
+</script>
+
 </body>
 </html>
