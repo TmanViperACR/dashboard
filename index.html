@@ -3351,7 +3351,7 @@ var CRPage = {
   },
   scenarioForm: function (v) {
     if (!v.targets.length) return OS.ui.empty('Add a target to model a pathway.');
-    return '<p>Compare skill coverage under different study budgets and graduation dates. Changing your major or internship type is unsupported. A graduation date caps study time. Recruiting eligibility is outside the scenario.</p><form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
+    return '<p>Estimate skill coverage for a selected role by changing skill priorities, weekly study hours, and the study cutoff.</p><form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
       v.targets.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.company + ' · ' + t.position) + '</option>'; }).join('') +
       '</select></label><label>Hours per week<input name="hoursPerWeek" type="number" min="1" max="80" value="' +
       esc(v.settings.hoursPerWeek || 5) + '" required></label><label>Weeks available<input type="number" name="weeks" min="1" max="260" value="12" required></label>' +
@@ -3377,7 +3377,7 @@ OS.register({ id:'career',name:'Career',order:11,render:function (tab) {
       '<p class="dim">Editable reference guide. Assessments give the strongest item in each evidence type full credit for 12 months, then subtract one point after 12 months and two after 24 (minimum one). Thresholds are 0, 1, 2, 4 and 7 points. Advanced requires two types.</p>' +
       '<div class="os-row cr-controls"><button class="os-btn" onclick="CRPage.editSkill(true)">Add skill</button></div>' + CRPage.tree(v)) + '<div id="cr-skill-detail">' + CRPage.skillDetail(v) + '</div>';
     if (tab === 'roadmap') return nav + controls + CRPage.panel('Roadmap by horizon',CRPage.roadmap(v));
-    if (tab === 'scenario') return nav + CRPage.panel('Qualification scenario',CRPage.scenarioForm(v));
+    if (tab === 'scenario') return nav + CRPage.panel('Skill and hours simulator',CRPage.scenarioForm(v));
     var errors = v.errors.map(function (e) { return '<p class="os-err">' + esc(e) + '</p>'; }).join('');
     var next = v.roadmap[0].items.filter(function (m) { return m.status !== 'completed'; });
     var list = function (rows, empty) { return rows.length ? '<ul class="cr-list">' + rows.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : OS.ui.empty(empty); };
@@ -6885,7 +6885,7 @@ var TS = (function () {
   var CDN = 'https://webr.r-wasm.org/v0.6.1/';
   var PACKAGES = ['dplyr', 'ggplot2', 'mosaic'];
   var state = { datasets:{}, hints:[], packages:{}, scratchCode:'', code:'', catalog:null };
-  var runtime, loading, busy;
+  var runtime, loading, busy, drillTimer;
 
   function bounded(work, ms, onTimeout) {
     var timer;
@@ -7012,11 +7012,13 @@ var TS = (function () {
       '    if (!setequal(names(actual), names(expected)) || anyDuplicated(names(actual)))',
       '      return(paste("Expected columns:", paste(names(expected), collapse = ", ")))',
       '    actual <- as.data.frame(actual)[, names(expected), drop = FALSE]',
-      '    if (!identical(sort(as.character(actual$weekday), na.last = TRUE), sort(as.character(expected$weekday))))',
-      '      return("Check the weekday filter and return exactly one row per requested weekday.")',
-      '    actual <- actual[match(expected$weekday, actual$weekday), , drop = FALSE]',
-      '    if (!is.numeric(actual$average_boarding) || !same(actual$average_boarding, expected$average_boarding))',
-      '      return(paste("The weekday means differ. Expected", paste(round(expected$average_boarding, 4), collapse = ", "), "for", paste(expected$weekday, collapse = ", ")))',
+      '    normalize <- function(frame) {',
+      '      frame <- as.data.frame(frame)',
+      '      frame[] <- lapply(frame, function(col) if (is.factor(col)) as.character(col) else col)',
+      '      frame[do.call(order, unname(as.list(frame))), , drop = FALSE]',
+      '    }',
+      '    if (!same(normalize(actual), normalize(expected)))',
+      '      return("The rows differ. Check the filters, groups, and calculations.")',
       '  } else {',
       '    if (!is.numeric(actual) || !is.null(dim(actual)) || length(actual) != length(expected))',
       '      return(paste("Return a numeric vector of length", length(expected)))',
@@ -7045,13 +7047,14 @@ var TS = (function () {
     state.pending = null;
     state.feedback += ' Attempt saved. Mastery ' + Math.round(saved.model.mastery * 100) + '%.';
     if (saved.review.dueAt) state.feedback += ' Next review ' + new Date(saved.review.dueAt).toLocaleDateString() + '.';
-    ['skills','summary','analytics','plan'].forEach(function (name) { OS.invalidate('tutor.' + name); });
+    ['skills','summary','analytics','plan','printNotes'].forEach(function (name) { OS.invalidate('tutor.' + name); });
   }
 
   async function check() {
     if (state.pending) return saveAttempt();
     var item = state.item;
     var verdict = await runBounded(runtime.evalRString(gradeCode(item,state.code)));
+    state.canInterpret = verdict === 'match';
     state.feedback = verdict === 'match' ? 'Your result matches.' : verdict;
     state.pending = {
       itemId:item.id, response:verdict === 'match' ? 'match' : 'retry', confidence:Number(state.confidence),
@@ -7059,6 +7062,61 @@ var TS = (function () {
       requestId:item.id + ':' + Date.now() + ':' + Math.random().toString(36).slice(2)
     };
     await saveAttempt();
+  }
+
+  function openExercise(item) {
+    state.item = item;
+    state.code = '';
+    state.confidence = '';
+    state.hints = [];
+    state.feedback = '';
+    state.interpretation = '';
+    state.showInterpretation = false;
+    state.canInterpret = false;
+    state.started = Date.now();
+    return addDataset(item.data);
+  }
+
+  function saveInterpretation() {
+    var answer = state.drill.answers[state.drill.index];
+    if (answer) answer.interpretation = state.interpretation.trim();
+  }
+
+  function finishDrill(message) {
+    clearInterval(drillTimer);
+    state.drillResult = {message:message,items:state.drill.items,answers:state.drill.answers};
+    state.drill = null;
+    state.item = null;
+    state.feedback = '';
+    paint();
+    var result = document.getElementById('rlab-drill-result');
+    if (result) result.focus({preventScroll:true});
+  }
+
+  function drillSeconds() {
+    return Math.max(0,Math.ceil((state.drill.deadline - Date.now()) / 1000));
+  }
+
+  function drillTime(seconds) {
+    return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2,'0');
+  }
+
+  function tickDrill() {
+    var seconds = drillSeconds();
+    if (!seconds) return finishDrill('Time is up.');
+    var clock = document.getElementById('rlab-drill-clock');
+    if (clock) clock.textContent = drillTime(seconds);
+  }
+
+  async function checkDrill() {
+    var drill = state.drill, code = state.code;
+    var verdict = await runBounded(runtime.evalRString(gradeCode(state.item,code)));
+    if (state.drill !== drill) return;
+    if (!drillSeconds()) return finishDrill('Time is up.');
+    drill.answers[drill.index] = {verdict:verdict};
+    state.code = code;
+    state.canInterpret = true;
+    state.feedback = 'Code submitted.';
   }
 
   async function scratch() {
@@ -7108,20 +7166,48 @@ var TS = (function () {
         return cells(names.map(function (name) { return data.columns[name][i]; }),'td');
       }).join('') + '</tbody></table></div></details>';
   }
+  function interpretation(item,drill) {
+    if (!item.interpretation || !state.canInterpret) return '';
+    return '<label>' + esc(item.interpretation.question) +
+      '<textarea id="rlab-interpretation" maxlength="1500">' + esc(state.interpretation) + '</textarea></label>' +
+      (drill ? '' : button('Show interpretation answer','interpretation',state.showInterpretation) +
+        (state.showInterpretation ? '<p>' + esc(item.interpretation.answer) + '</p>' : ''));
+  }
+
+  function drillResults(result) {
+    if (!result) return '';
+    var matches = result.answers.filter(function (a) { return a.verdict === 'match'; }).length;
+    return '<div id="rlab-drill-result" tabindex="-1"><h4>R exam drill results</h4><p>' + esc(result.message) +
+      ' ' + matches + ' of ' + result.items.length + ' code results matched.</p>' +
+      result.items.map(function (item,index) {
+        var answer = result.answers[index];
+        var status = !answer ? 'Skipped' : answer.verdict === 'match' ? 'Matched' : answer.verdict;
+        return '<details><summary>' + esc(item.title + ' · ' + status) + '</summary><pre><code>' +
+          esc(item.solution) + '</code></pre><p>' + esc(item.interpretation.question) + '</p>' +
+          (answer && answer.interpretation ? '<p>Your answer: ' + esc(answer.interpretation) + '</p>' : '') +
+          '<p>Reference answer: ' + esc(item.interpretation.answer) + '</p></details>';
+      }).join('') + '</div>';
+  }
+
   function html() {
-    var catalog = state.catalog, item = state.item;
+    var catalog = state.catalog, item = state.item, drill = state.drill;
     var ready = runtime && !loading;
     return '<h2>STA301 R lab</h2><p class="dim">Write and run R in this browser. The data are synthetic and your code stays here.</p>' +
       '<p id="rlab-status" role="status">' + esc(state.status || 'Loading R lab…') + '</p>' +
       ((state.loadFailed || state.retryPackages || state.catalogError) ? button('Retry setup','retry') : '') +
       '<p role="alert">' + esc(state.error || state.catalogError || '') + '</p>' +
       (catalog ? '<div class="rlab-grid"><section class="card os-form"><h3>Code exercises</h3>' +
+        (drill ? '<p>Exercise ' + (drill.index + 1) + ' of ' + drill.items.length +
+          ' · <span role="timer" id="rlab-drill-clock" aria-label="Time remaining">' + drillTime(drillSeconds()) + '</span></p>' :
         '<label>Exercise<select id="rlab-exercise">' + options(catalog.exercises,state.exercise) + '</select></label>' +
         '<div class="rlab-actions">' + button('New exercise','new',loading || state.pending) +
-        button('Open due review','review',loading || state.pending) + '</div>' +
+        button('Open due review','review',loading || state.pending) +
+        button('Start R exam drill','drill',!ready || !state.packages.dplyr || state.pending) + '</div>' +
+        '<p class="dim">3 exercises · 20 minutes · feedback after the drill</p>') + drillResults(state.drillResult) +
         (item ? '<h4>' + esc(item.title) + (item.review ? ' · Review' : '') + '</h4><p>' + esc(item.task) +
           '</p>' + preview(item.data) +
-          '<label>Exercise R code<textarea id="rlab-code" class="rlab-code" spellcheck="false" maxlength="12000" placeholder="# Return the result in your last expression.">' + esc(state.code) + '</textarea></label>' +
+          '<label>Exercise R code<textarea id="rlab-code" class="rlab-code" spellcheck="false" maxlength="12000"' + (drill && state.canInterpret ? ' readonly' : '') + ' placeholder="# Return the result in your last expression.">' + esc(state.code) + '</textarea></label>' +
+          (drill ? '<div class="rlab-actions">' + button('Submit code','drillCheck',!ready || state.canInterpret) + '</div>' :
           '<label>Confidence<select id="rlab-confidence"><option value="">Select confidence</option>' + options([
             {id:'0.25',title:'Low · 25%'},{id:'0.5',title:'Medium · 50%'},{id:'0.9',title:'High · 90%'}
           ],state.confidence) + '</select></label>' +
@@ -7129,8 +7215,12 @@ var TS = (function () {
             !state.pending && (!ready || (item.pkg && !state.packages[item.pkg]))) +
           button(state.hints.length < 3 ? 'Hint ' + (state.hints.length + 1) : 'All hints shown','hint',state.pending || state.hints.length >= 3) +
           (state.datasets[item.data.name] !== item.data ? button('Restore exercise data in scratchpad','copy',!ready) : '') + '</div>' +
-          (state.hints.length ? '<ol>' + state.hints.map(function (hint) { return '<li>' + esc(hint) + '</li>'; }).join('') + '</ol>' : '') : '') +
-        '<p id="rlab-feedback" role="status">' + esc(state.feedback) + '</p></section>' +
+          (state.hints.length ? '<ol>' + state.hints.map(function (hint) { return '<li>' + esc(hint) + '</li>'; }).join('') + '</ol>' : '')) : '') +
+        '<p id="rlab-feedback" role="status">' + esc(state.feedback) + '</p>' +
+        (item ? interpretation(item,drill) : '') +
+        (drill ? '<div class="rlab-actions">' +
+          button(state.canInterpret ? (drill.index + 1 === drill.items.length ? 'Finish drill' : 'Next exercise') : 'Skip exercise','drillNext') +
+          button('End drill','drillEnd') + '</div>' : '') + '</section>' +
         '<section class="card os-form"><h3>Scratchpad</h3>' +
         '<label>Homework example<select id="rlab-homework">' + options(catalog.homework,state.homework) + '</select></label>' +
         '<div class="rlab-actions">' + button('Load example dataset','dataset',!ready) + '</div>' +
@@ -7202,6 +7292,11 @@ var TS = (function () {
       state.error = 'Enter R code and select your confidence.';
       return paint();
     }
+    if (state.drill && !drillSeconds()) return finishDrill('Time is up.');
+    if (name === 'drillCheck' && !state.code.trim()) {
+      state.error = 'Enter R code before submitting.';
+      return paint();
+    }
     if (name === 'scratch' && !state.scratchCode.trim()) return;
     busy = true;
     state.error = '';
@@ -7214,15 +7309,26 @@ var TS = (function () {
           await OS.call('tutor.rlabNew', {exercise:state.exercise || state.catalog.exercises[0].id});
         state.feedback = item ? '' : 'No R lab exercises are due for review.';
         if (item) {
-          state.item = item;
+          state.drillResult = null;
           state.exercise = item.exercise;
-          state.code = '';
-          state.confidence = '';
-          state.hints = [];
-          state.started = Date.now();
-          await addDataset(item.data);
+          await openExercise(item);
         }
-      } else if (name === 'hint') {
+      } else if (name === 'drill') {
+        var items = await OS.call('tutor.rlabDrill',{});
+        await openExercise(items[0]);
+        state.drillResult = null;
+        state.drill = {items:items,answers:[],index:0,deadline:Date.now() + 20 * 60000};
+        drillTimer = setInterval(tickDrill,1000);
+      } else if (name === 'drillCheck') await checkDrill();
+      else if (name === 'drillNext') {
+        saveInterpretation();
+        if (++state.drill.index === state.drill.items.length) finishDrill('Drill complete.');
+        else await openExercise(state.drill.items[state.drill.index]);
+      } else if (name === 'drillEnd') {
+        saveInterpretation();
+        finishDrill('Drill ended.');
+      } else if (name === 'interpretation') state.showInterpretation = true;
+      else if (name === 'hint') {
         hint = await OS.call('tutor.rlabHint', {itemId:state.item.id,level:state.hints.length + 1});
         state.hints.push(hint.text);
       } else if (name === 'check') await check();
@@ -7238,7 +7344,7 @@ var TS = (function () {
     }
   }
 
-  var fields = {'rlab-code':'code','rlab-confidence':'confidence','rlab-exercise':'exercise',
+  var fields = {'rlab-code':'code','rlab-interpretation':'interpretation','rlab-confidence':'confidence','rlab-exercise':'exercise',
     'rlab-homework':'homework','rlab-scratch':'scratchCode'};
   window.TU_RLAB_UI = {
     render: function () {
