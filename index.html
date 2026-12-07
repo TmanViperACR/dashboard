@@ -3811,20 +3811,18 @@ OS.register({id:'automation',name:'Automation',order:12,
           '<button class="os-btn" onclick="AUPage.template('+i+')">Use</button></div>'+AUPage.setupList(t.setup):'';}).join(''));
       }).join('')+'</div>';
     });
-    if(tab==='history')return nav+controls+AUPage.section('Live workflow performance',OS.ui.view(OS.load('automation.runStats'),function(rows){
-      return OS.ui.table('au-performance',rows,[
+    if(tab==='history')return nav+controls+OS.ui.view(OS.load('automation.historyPage'),function(data){
+      return AUPage.section('Live workflow performance',OS.ui.table('au-performance',data.stats,[
         {key:'name',label:'Workflow'},{key:'status',label:'Status'},{key:'completedRuns',label:'Finished runs'},
         {key:'successRate',label:'Success rate',fmt:function(v){return v==null?'—':esc(Math.round(v*100)+'%');}},
         {key:'medianDurationMs',label:'Median duration (ms)'},{key:'lastError',label:'Last error'},
         {key:'nextScheduledAt',label:'Next scheduled run (CT)',fmt:function(v){return v==null?'—':esc(new Date(v).toLocaleString([], {
           timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
-      ],{empty:'Create a workflow to see performance here.'});
-    }))+AUPage.section('Execution history',OS.ui.view(OS.load('automation.history'),function(rows){
-      return OS.ui.table('au-history',rows,[{key:'id',label:'Execution',fmt:function(id){
+      ],{empty:'Create a workflow to see performance here.'}))+AUPage.section('Execution history',OS.ui.table('au-history',data.history,[{key:'id',label:'Execution',fmt:function(id){
         return '<a href="#/os/automation/execution/'+encodeURIComponent(id)+'">'+esc(id)+'</a>';}},
         {key:'name',label:'Workflow'},{key:'mode',label:'Mode'},{key:'status',label:'Status'},{key:'created',label:'Queued',fmt:function(x){return esc(OS.ui.when(x));}},
-        {key:'ms',label:'Duration (ms)'},{key:'apiCalls',label:'API calls'},{key:'costUsd',label:'AI cost (USD)'}],{empty:'Run a workflow to create execution history.'});
-    }));
+        {key:'ms',label:'Duration (ms)'},{key:'apiCalls',label:'API calls'},{key:'costUsd',label:'AI cost (USD)'}],{empty:'Run a workflow to create execution history.'}));
+    });
     if(tab==='execution'&&args[0])return nav+controls+AUPage.section('Execution details',AUPage.logs(args[0]));
     if(tab==='notifications')return nav+AUPage.section('Automation notifications',OS.ui.view(OS.load('automation.notifications'),function(rows){
       return rows.length?rows.map(function(r){return '<div class="au-item"><span>'+esc(r.message)+'</span><a href="#/os/automation/execution/'+encodeURIComponent(r.executionId)+'">'+
@@ -4886,6 +4884,147 @@ var TS = (function () {
       table(['id','group','value'],rows),[]);
   }
 
+  function rChoice(r, stem, givens, correct, options, explanation, first, visual) {
+    var shift = r(0, options.length - 1);
+    var answer = choice(correct, options.slice(shift).concat(options.slice(0, shift)));
+    return item(stem, givens, answer, [first, step('Which option is correct?', answer, explanation)],
+      options.filter(function (opt) { return opt[0] !== correct; }).map(function (opt) {
+        return wrong(opt[0], opt[0], opt[2] || explanation);
+      }), visual);
+  }
+  function dplyrCode(r, d, mode) {
+    if (mode === 0) return dplyrReading(r, d);
+    var groups = ['A', 'B', 'C'], omit = r(0, 2);
+    var keep = groups.filter(function (_, i) { return i !== omit; });
+    var rows = groups.reduce(function (all, group, i) {
+      for (var j = 0; j < d + i; j++) all.push([all.length + 1, group, r(1, 5)]);
+      return all;
+    }, []);
+    var visual = table(['id', 'group', 'score'], rows);
+    if (mode === 1) {
+      var row = rows[r(0, rows.length - 1)], score = row[2];
+      var band = score <= 2 ? -1 : score === 3 ? 0 : 1;
+      var recode = 'df %>% mutate(band = case_when(score <= 2 ~ -1, score == 3 ~ 0, score <= 5 ~ 1))';
+      return item('Read ' + recode + '. What is band for id ' + row[0] + '?',
+        { code: recode, rowId: row[0] }, band,
+        [step('What is the score for this id?', score, 'Read the score column in the row for the specified id.'),
+          step('What is band?', band, 'case_when() uses the first matching condition.')],
+        [wrong(1, 'last-match', 'A score of 3 or below matches an earlier rule first.'),
+          wrong(score, 'unchanged-score', 'Read the assigned band from the matching rule.'),
+          wrong(0, 'middle-band', 'The middle band requires a score of exactly 3.')], visual);
+    }
+    if (mode === 2) {
+      var code = 'df %>% filter(group %in% c("' + keep.join('", "') + '")) %>% group_by(group) %>% ' +
+        'summarize(rows = n(), .groups = "drop") %>% arrange(desc(rows))';
+      var counts = keep.map(function (group) { return rows.filter(function (row) { return row[1] === group; }).length; });
+      return item('Read ' + code + '. What value appears in the rows column of the first output row?', { code: code }, counts[1],
+        [step('How many rows survive the membership filter?', sum(counts), 'Count the rows whose group is in the supplied vector.'),
+          step('What is the first count?', counts[1], 'The retained groups have ' + counts.join(' and ') +
+          ' rows. desc(rows) puts the larger count first.')],
+        [wrong(sum(counts), 'missing-group-by', 'Without group_by(), n() gives the total retained row count.'),
+          wrong(counts[0], 'ascending-sort', 'desc(rows) puts the highest count first.'),
+          wrong(rows.length, 'skipped-filter', 'First keep only rows whose group is in the requested set.')], visual);
+    }
+    var filter = 'df %>% filter(group == "' + keep[0] + '")', count = ' %>% summarize(rows = n())';
+    return rChoice(r, 'Assume group is a factor. Which pipeline keeps only group ' + keep[0] +
+      ' and returns one row with the number of matching observations?', {}, 'filter-count', [
+      ['filter-count', filter + count],
+      ['assignment-in-filter', filter.replace(' == ', ' = ') + count, 'Use == to test equality. A single = names an argument.'],
+      ['select-rows', filter.replace('filter', 'select') + count, 'select() chooses columns. Use filter() to keep matching rows.'],
+      ['mean-of-factor', filter + ' %>% summarize(rows = mean(group))', 'A factor has no numerical mean. Use n() to count rows.']
+    ], 'filter() keeps matching rows and n() counts them. summarize() returns one row for ungrouped data.',
+      step('How many rows have group ' + keep[0] + '?', rows.filter(function (row) { return row[1] === keep[0]; }).length,
+        'Read the group column and count the matches.'), visual);
+  }
+  function ggplotCode(r, d, mode) {
+    if (mode === 0) return ggplotReading(r, d);
+    var rows = rFrame(r), visual = table(['id', 'group', 'value'], rows);
+    if (mode === 1) {
+      var plots = [
+        ['histogram', 'ggplot(df, aes(x = value)) + geom_histogram()'],
+        ['bar', 'ggplot(df, aes(x = group)) + geom_bar()'],
+        ['point', 'ggplot(df, aes(x = id, y = value)) + geom_point()'],
+        ['line', 'ggplot(df, aes(x = id, y = value)) + geom_line()']
+      ];
+      var descriptions = ['bin a numerical variable and count observations per bin', 'count observations in each categorical group',
+        'place one unconnected point at each (id, value) pair', 'connect observations in ascending id order'];
+      var i = r(0, plots.length - 1);
+      return rChoice(r, 'Which ggplot call will ' + descriptions[i] + '?', {}, plots[i][0], plots,
+        'Use ' + plots[i][1] + ' to ' + descriptions[i] + '.',
+        step('How many variables from df do you map to axes?', i < 2 ? 1 : 2,
+          i < 2 ? 'Map the measured variable to x. The geom calculates the count.' : 'Map id to x and value to y.'), visual);
+    }
+    var row = rows[r(0, rows.length - 1)], other = row[1] === 'A' ? 'B' : 'A';
+    var point = ' at (' + row[0] + ', ' + row[2] + ')';
+    var code = 'ggplot(df, aes(x = id, y = value)) + geom_point() + facet_wrap(~group)';
+    return rChoice(r, 'Read ' + code + '. Where does the point for id ' + row[0] + ' appear?',
+      { code: code, rowId: row[0] }, 'matching-panel', [
+        ['matching-panel', 'Only in panel ' + row[1] + ',' + point],
+        ['wrong-panel', 'Only in panel ' + other + ',' + point],
+        ['all-panels', 'In both panels,' + point],
+        ['just-color', 'In a shared panel, with group shown by point color']
+      ], 'facet_wrap(~group) gives one panel per group. The row gives the panel, x from id and y from value.',
+      step('What is the y coordinate?', row[2], 'value is mapped to y.'), visual);
+  }
+  function lmCode(r, d, mode) {
+    if (mode === 0) return lmReading(r, d);
+    var base = r(0, 1) ? 'A' : 'B', other = base === 'A' ? 'B' : 'A', term = 'group' + other;
+    var intercept = r(16, 30), slope = r(2, 6), prior = r(1, 4), offset = r(7, 12) * (r(0, 1) ? -1 : 1);
+    var code = 'fit = lm(y ~ hours + prior + group, data = df)';
+    var intro = 'Read the output for ' + code + '. group uses treatment coding with ' + base + ' as its reference level. ';
+    var contrast = other + ' minus ' + base;
+    if (mode === 2) {
+      var width = r(2, d + 6), lower = offset - width, upper = offset + width;
+      var interval = '[' + lower + ', ' + upper + ']';
+      return rChoice(r, intro + 'What does the ' + term + ' row of confint(fit) tell us?',
+        { code: 'confint(fit)' }, 'coefficient-interval', [
+          ['coefficient-interval', interval + ' is a 95% confidence interval for the adjusted group difference (' + contrast +
+            '). It ' + (lower <= 0 && upper >= 0 ? 'includes' : 'excludes') + ' zero.'],
+          ['individual-prediction', interval + ' is a range for a new individual response.'],
+          ['other-coefficient', 'The interval [1, ' + (2 * slope - 1) + '] is for the adjusted group difference.'],
+          ['unadjusted-means', interval + ' is for the difference between the two raw group means.']
+        ], 'Read the bounds from the row named ' + term + '. The interval is for the group contrast at the same hours and prior.',
+        step('What is the lower endpoint for ' + term + '?', lower, 'Read the 2.5% column in the coefficient row.'),
+        table(['Term', '2.5%', '97.5%'], [['(Intercept)', intercept - 3, intercept + 3],
+          ['hours', 1, 2 * slope - 1], ['prior', prior - 2, prior + 2], [term, lower, upper]]));
+    }
+    var visual = table(['Term', 'Estimate'], [['(Intercept)', intercept], ['hours', slope], ['prior', prior], [term, offset]]);
+    if (d < 4) {
+      return rChoice(r, intro + 'What does the coefficient ' + term + ' mean?', { code: code }, 'adjusted-offset', [
+        ['adjusted-offset', 'At the same hours and prior, predicted y for ' + other + ' is ' + Math.abs(offset) +
+          (offset > 0 ? ' higher' : ' lower') + ' than for ' + base + '.'],
+        ['absolute-mean', 'The predicted y for ' + other + ' is always ' + offset + '.'],
+        ['reversed-reference', 'The fitted difference (' + base + ' minus ' + other + ') is ' + offset + '.'],
+        ['ignored-predictors', 'The difference between the raw group means (' + contrast + ') is ' + offset + '.']
+      ], 'The coefficient is the fitted difference ' + contrast + ' at fixed hours and prior.',
+        step('What estimate does the output give for ' + term + '?', offset, 'Read the coefficient row.'), visual);
+    }
+    var hours = r(2, 5), priorValue = r(1, 3), refFit = intercept + slope * hours + prior * priorValue;
+    var selected = d === 4 ? base : other, prediction = refFit + (d === 4 ? 0 : offset);
+    return item(intro + 'What is the fitted y for group ' + selected + ' at hours = ' + hours + ' and prior = ' + priorValue + '?',
+      { code: code, group: selected, hours: hours, priorValue: priorValue }, prediction,
+      [step('What offset does group ' + selected + ' contribute?', d === 4 ? 0 : offset,
+        'The reference level has an offset of zero.'), step('What is fitted y?', prediction, 'Start with ' + intercept + ' + ' + slope + ' × ' + hours + ' + ' + prior +
+        ' × ' + priorValue + '. The offset is zero for ' + base + ' and ' + offset + ' for ' + other + '.')],
+      [wrong(d === 4 ? refFit + offset : refFit, 'wrong-reference', 'Only the non-reference group gets the offset.'),
+        wrong(prediction - prior * priorValue, 'omitted-predictor', 'Include the contribution from prior.')], visual);
+  }
+  function bootstrapCode(r, d) {
+    var calls = ['mean(~y', 'diffmean(y ~ group', 'lm(y ~ x'];
+    var stats = ['the mean of y', 'the difference in group means of y', 'the intercept and slope for y versus x'];
+    var i = r(0, 2), repeats = d < 4 ? 1000 : 10000;
+    var code = 'boot = do(' + repeats + ') * ' + calls[i] + ', data = mosaic::resample(df))';
+    return rChoice(r, 'In mosaic, read ' + code + '. What does boot record?', { code: code }, 'bootstrap-statistic', [
+      ['bootstrap-statistic', repeats + ' sets of estimates for ' + stats[i] + ', one per resample of rows with replacement.'],
+      ['permutation', repeats + ' sets of estimates for ' + stats[i] + ' from shuffling values without replacement.',
+        'resample(df) draws rows with replacement. Shuffling is used for a permutation procedure.'],
+      ['fit-original-once', 'One set of estimates for ' + stats[i] + ' from the unchanged df.'],
+      ['wrong-statistic', repeats + ' sets of estimates for ' + stats[(i + 1) % stats.length] + ', one per resample.']
+    ], 'Each repetition resamples complete rows with replacement and recomputes ' + stats[i] + '.',
+      step('How many times does the code repeat the calculation?', repeats, 'The number inside do() gives the repetition count.'),
+      table(['x', 'y', 'group'], rFrame(r).map(function (row) { return [row[0], row[2], row[1]]; })));
+  }
+
   var contexts = {
     comparison: [
       'A coach compares an outcome across two training groups.',
@@ -5007,14 +5146,18 @@ var TS = (function () {
   skill('regression-slope-ci','Confidence interval for a regression slope','Regression',['regression-slope-test'],'Use the fitted slope, residual variance and t critical value.',function(r,d){return regressionProblem(r,d,'slope-ci');}, 'regression');
   skill('regression-response-interval','Mean response and prediction intervals','Regression',['prediction','regression-slope-ci'],'Distinguish uncertainty about a mean response from uncertainty about an individual prediction.',function(r,d){return regressionProblem(r,d,'response-interval');}, 'regression');
   skill('one-way-anova','One-way ANOVA','ANOVA',['descriptive','p-value'],'Compare between-group and within-group variation with an F statistic.',anova, 'anova');
-  skill('ds-bootstrap-ci','Bootstrap percentile intervals','Lesson 9 - The bootstrap',[],'Resample with replacement and find percentile bounds.',bootstrap);
+  skill('ds-bootstrap-ci','Bootstrap percentile intervals','Lesson 9 - The bootstrap',[],'Read bootstrap code and find percentile bounds.',
+    function (r,d,seed) { return Math.floor(Math.abs(seed) / 4) % 2 === 0 ? bootstrap(r,d) : bootstrapCode(r,d); });
   skill('ds-permutation-test','Permutation p-values','Lesson 10 - P-values',['ds-bootstrap-ci'],'Shuffle labels and count extreme differences.',permutation,'comparison');
   skill('ds-two-way-table','Two-way table probabilities','Lesson 3 - Counting',[],'Calculate joint, marginal and conditional probabilities.',twoWay,'categories');
-  skill('ds-lm-interpret','Interpret a fitted linear model','Lesson 7 - Fitting equations',[],'Interpret slope, intercept and R².',lmReading,'regression');
+  skill('ds-lm-interpret','Interpret a fitted linear model','Lesson 7 - Fitting equations',[],'Interpret coefficients, reference levels, R² and confidence intervals.',
+    function (r,d,seed) { return lmCode(r,d,Math.abs(seed) % 3); },'regression');
   skill('ds-group-model','Models with a grouping variable','Lesson 14 - Grouped data',['ds-lm-interpret'],'Interpret the reference mean and group coefficient.',groupModel,'anova');
   skill('ds-study-design','Study design and causal claims','Lessons 12–13 - Experiments and observational studies',[],'Classify studies and assess causal claims.',studyDesign,'interventions');
-  skill('ds-dplyr-read','Read dplyr pipelines','Lesson 6 - Data wrangling',[],'Trace filter, mutate, group_by, summarize and arrange.',dplyrReading);
-  skill('ds-ggplot-read','Read ggplot geoms','Lesson 4 - Plots',[],'Determine what bars, points and lines show.',ggplotReading);
+  skill('ds-dplyr-read','Read dplyr pipelines','Lesson 6 - Data wrangling',[],'Trace filter, mutate, group_by, summarize and arrange.',
+    function (r,d,seed) { return dplyrCode(r,d,Math.floor(Math.abs(seed) / 4) % 4); });
+  skill('ds-ggplot-read','Read ggplot geoms','Lesson 4 - Plots',[],'Choose and interpret geoms, aesthetics and facets.',
+    function (r,d,seed) { return ggplotCode(r,d,Math.abs(seed) % 3); });
   // Course-specific exam weights can override these equal planning defaults.
   skills.forEach(function (s) { s.examWeight = 1 / skills.length; });
 
@@ -5022,7 +5165,7 @@ var TS = (function () {
     if (typeof skillId !== 'string' || !Object.prototype.hasOwnProperty.call(generators, skillId)) throw new RangeError('Unknown statistics skill');
     if (!integer(seed) || Math.abs(seed) > 9007199254740991) throw new RangeError('Seed must be a safe integer');
     if (!integer(difficulty) || difficulty < 1 || difficulty > 5) throw new RangeError('Difficulty must be an integer from 1 to 5');
-    var question = generators[skillId](randomFor(seed,skillId,difficulty),difficulty);
+    var question = generators[skillId](randomFor(seed,skillId,difficulty),difficulty,seed);
     var variants = contextBySkill[skillId];
     question.stem = variants[Math.abs(seed) % variants.length] + ' ' + question.stem;
     question.id=skillId+':'+seed+':'+difficulty;
