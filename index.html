@@ -75,7 +75,7 @@
   .row .t { font-weight: 500; } .row .s { color: var(--muted); font-size: 13px; }
   .row .r { text-align: right; white-space: nowrap; font: 500 12px/1.6 var(--mono); }
   .bad { color: var(--red); } .warn { color: var(--amber); } .ok { color: var(--green); }
-  .empty { color: var(--dim); font-size: 14px; padding: 6px 0; }
+  .empty { color: var(--dim); font-size: 14px; padding: 6px 0; overflow-wrap: anywhere; } /* long error text must not widen the page on phones */
 
   /* Kalshi odds ticker tape: scrolls right to left, pauses on hover, still for reduced motion */
   .tape { overflow: hidden; margin: -8px 0 18px; border-block: 1px solid var(--line); -webkit-mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); mask-image: linear-gradient(90deg, transparent, #000 4%, #000 96%, transparent); }
