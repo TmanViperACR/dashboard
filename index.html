@@ -2959,6 +2959,7 @@ var DecisionUI = (function () {
     return '<dl class="dj-summary">' + stat('Decisions',a.total) + stat('Pending reviews',a.pendingReviews) + stat('Reviews due',a.overdueReviews) +
       stat('Prospective resolutions',a.prospectiveResolutions) + stat('Retrospective resolutions',a.retrospectiveResolutions) + stat('Mean Brier score',num(a.brier)) + '</dl>' +
       '<div class="dj-columns">' + block('Forecast calibration',calibrationChart(a.calibration) +
+        '<p class="dim">Calibration counts the first prospective STA301 forecast for the final. Brier history includes every resolved prospective forecast.</p>' +
         (a.prospectiveResolutions ? table('calibration',a.calibration.map(function (x) {
           return Object.assign({},x,{range:percent(x.from)+'–'+percent(x.to),interval:x.count ? percent(x.low)+'–'+percent(x.high) : '—'});
         }),[col('range','Bin'),col('count','n'),col('meanProbability','Predicted',function (v) { return esc(percent(v)); }),
