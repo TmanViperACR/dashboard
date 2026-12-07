@@ -1617,6 +1617,10 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   /* Digital Twin page (Module 5, claude1 2026-12-07) */
   .tw-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 14px; }
   .tw-tabs a { padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); border: 1px solid transparent; }
+  .tw-tabs a { min-height: 34px; display: inline-flex; align-items: center; }
+  .tw-tabs a:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .tw-filter { grid-template-columns: 2fr 1fr 1fr auto auto; align-items: end; margin-bottom: 12px; }
+  @media (max-width: 640px) { .tw-filter { grid-template-columns: 1fr 1fr; } .tw-filter label:first-child { grid-column: 1 / -1; } .tw-tabs a { min-height: 40px; } }
   .tw-tabs a.on { color: var(--text); border-color: var(--line); background: var(--card2); }
   .tw-ins { display: grid; gap: 8px; }
   .tw-ins ul { margin: 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
@@ -1624,10 +1628,10 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   .tw-ins .meta b { color: var(--muted); font-weight: 500; }
   .tw-ans { white-space: pre-wrap; line-height: 1.55; font-size: 14px; }
   .tw-graph { width: 100%; height: 560px; display: block; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; }
-  .tw-graph line { stroke: rgba(255, 255, 255, .16); }
-  .tw-graph line.hot { stroke: rgba(255, 255, 255, .6); }
-  .tw-graph circle { stroke: rgba(0, 0, 0, .45); stroke-width: 1; cursor: pointer; }
-  .tw-graph circle.sel { stroke: #fff; stroke-width: 2.5; }
+  .tw-graph line { stroke: var(--os-ink-faint, rgba(255, 255, 255, .16)); }
+  .tw-graph line.hot { stroke: var(--os-ink-strong, rgba(255, 255, 255, .6)); }
+  .tw-graph circle { stroke: var(--os-node-edge, rgba(0, 0, 0, .45)); stroke-width: 1; cursor: pointer; }
+  .tw-graph circle.sel { stroke: var(--text); stroke-width: 2.5; }
   .tw-graph circle:focus-visible { outline: none; stroke: var(--blue); stroke-width: 3; }
   .tw-graph text { fill: var(--muted); font: 10px var(--mono); pointer-events: none; }
   .tw-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; font-size: 12px; color: var(--muted); }
@@ -1682,7 +1686,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     }
     function insightsView() {
       var st = OS.load('twin.insights', {}), ask = OS.state.twAsk;
-      var askHtml = '<div class="card"><h3 class="label">Ask your twin</h3><div class="os-form"><textarea id="os-f-twask" placeholder="What should I prioritize this week? Which goals am I neglecting?">' +
+      var askHtml = '<div class="card"><h3 class="label">Ask your twin</h3><div class="os-form"><textarea id="os-f-twask" aria-label="Question for your twin" placeholder="What should I prioritize this week? Which goals am I neglecting?">' +
         esc(OS.state.twAskQ || '') + '</textarea><div class="os-row"><button class="os-btn primary" onclick="TWV.ask(this)">Ask</button>' +
         '<span class="dim">Uses your profile, the memories that match, these insights and the next 7 days of calendar. Restricted memories never leave the sheet.</span></div></div>' +
         (ask ? (ask.loading ? OS.ui.skeleton(3) : ask.setup ? '<p><b>AI is not set up.</b> ' + esc(ask.setup) + '</p><p class="dim">The insights below are computed without AI and keep working.</p>' :
@@ -1726,7 +1730,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       var f = OS.state.twF = OS.state.twF || { q: '', layer: '', origin: '' };
       var args = { layer: f.layer || undefined, origin: f.origin || undefined };
       var st = f.q ? OS.load('twin.search', { q: f.q, layer: args.layer, origin: args.origin, limit: 50 }) : OS.load('twin.memories', args);
-      var filters = '<form class="os-form" style="grid-template-columns:2fr 1fr 1fr auto auto;align-items:end;margin-bottom:12px" onsubmit="event.preventDefault();TWV.filter()">' +
+      var filters = '<form class="os-form tw-filter" role="search" aria-label="Filter memories" onsubmit="event.preventDefault();TWV.filter()">' +
         '<label>Search (ranked by relevance, recency, confidence and source)<input id="os-f-twf-q" value="' + esc(f.q) + '"></label>' +
         '<label>Layer<select id="os-f-twf-layer"><option value="">all</option>' + LAYERS.map(function (l) { return '<option' + (f.layer === l ? ' selected' : '') + '>' + l + '</option>'; }).join('') + '</select></label>' +
         '<label>Source<select id="os-f-twf-origin"><option value="">all</option>' + [['user', 'you said'], ['inferred', 'AI-inferred'], ['system', 'from events']].map(function (o) {
@@ -1772,7 +1776,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     function profileView() {
       return OS.ui.view(OS.load('twin.profile'), function (list) {
         return '<p class="dim">Your own words about yourself. Disable a section to keep it but stop the twin from using it; clear it to delete it.</p><div class="os-grid">' + list.map(function (s) {
-          return '<div class="card"><h3 class="label">' + esc(s.label) + '</h3><div class="os-form"><textarea id="os-f-twp-' + s.section + '" rows="4">' + esc(s.content) + '</textarea>' +
+          return '<div class="card"><h3 class="label">' + esc(s.label) + '</h3><div class="os-form"><textarea id="os-f-twp-' + s.section + '" rows="4" aria-label="' + esc(s.label) + '">' + esc(s.content) + '</textarea>' +
             '<label class="os-row" style="display:flex;font-size:12px"><input type="checkbox" id="os-f-twp-on-' + s.section + '" style="width:auto"' + (s.enabled ? ' checked' : '') + '> use this section in answers and insights</label>' +
             '<div class="os-row"><button class="os-btn primary" onclick="TWV.saveProf(this,\'' + s.section + '\')">Save</button>' +
             (s.content ? '<button class="os-btn danger" onclick="TWV.clearProf(this,\'' + s.section + '\')">Clear</button>' : '') +
@@ -1842,7 +1846,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
           nodes.map(function (n) { var p = at[n.id], r = n.id === 'me' ? 11 : 4 + Math.min(8, n.degree || 0);
             var label = n.id === 'me' || n.id === sel || (n.degree || 0) >= 3 || nodes.length <= 60;
             return '<circle tabindex="0" role="button" aria-label="' + esc(n.type + ': ' + n.label) + '" cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="' + r + '" fill="' + cvar(COLOR[n.type] || 'gray') + '"' +
-              (n.id === sel ? ' class="sel"' : '') + ' onclick="TWV.sel(\'' + esc(n.id).replace(/\\/g, '') + '\')" onkeydown="if(event.key===\'Enter\')this.onclick()"><title>' + esc(n.type + ': ' + n.label) + '</title></circle>' +
+              (n.id === sel ? ' class="sel"' : '') + ' onclick="TWV.sel(\'' + esc(n.id).replace(/\\/g, '') + '\')" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();this.onclick()}"><title>' + esc(n.type + ': ' + n.label) + '</title></circle>' +
               (label ? '<text x="' + (p.x + r + 3).toFixed(1) + '" y="' + (p.y + 3).toFixed(1) + '">' + esc(n.label.slice(0, 28)) + '</text>' : ''); }).join('') + '</svg>';
         var legend = '<div class="tw-legend" style="margin-bottom:8px">' + TYPES.map(function (t) {
           return '<label><input type="checkbox" style="width:auto"' + (shown.indexOf(t) >= 0 ? ' checked' : '') + ' onchange="TWV.type(\'' + t + '\',this.checked)"><span class="tw-dot" style="background:' + cvar(COLOR[t]) + '"></span>' + t + '</label>';
@@ -2028,10 +2032,61 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   .rl-notes { white-space:pre-wrap; overflow-wrap:anywhere; }
   .rl-workspace button, .rl-workspace .os-nav a, .rl-workspace .os-act, #rl-form button { min-height:44px; }
   .rl-workspace .os-nav a, .rl-workspace a.os-btn { display:inline-flex; align-items:center; }
+  .rl-notes .os-kv { grid-template-columns:minmax(0,min(42%,16rem)) minmax(0,1fr); }
+  .rl-workspace .os-tbl-wrap { max-width:100%; }
+  .rl-workspace h2, .rl-workspace h3 { overflow-wrap:anywhere; }
   .rl-workspace :focus-visible, #rl-form :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   .rl-sort { color:inherit; font:inherit; letter-spacing:inherit; text-transform:inherit; background:none; border:0; cursor:pointer; padding:0; }
 </style>
 <script>
+function osModuleSort(id, key) {
+  OS.ui.sortBy(id, key);
+  var button = document.getElementById('os-sort-' + id + '-' + key);
+  if (button) button.focus();
+}
+function osModuleTable(html, sortClass) {
+  return html.replace('placeholder="Filter…"', 'placeholder="Filter…" aria-label="Filter table"')
+    .replace('class="os-tbl-wrap"', 'class="os-tbl-wrap" tabindex="0" role="region" aria-label="Scrollable results table"')
+    .replace(/<th onclick="OS\.ui\.sortBy\('([^']+)','([^']+)'\)">(.*?)<\/th>/g, function (_, id, key, title) {
+      var order = / ▲$/.test(title) ? 'ascending' : / ▼$/.test(title) ? 'descending' : '';
+      return '<th scope="col"' + (order ? ' aria-sort="' + order + '"' : '') + '><button id="os-sort-' + id + '-' + key +
+        '" class="' + sortClass + '" type="button" onclick="osModuleSort(\'' + id + '\',\'' + key + '\')">' +
+        title.replace(/ [▲▼]$/, '') + (order ? '<span aria-hidden="true">' + (order === 'ascending' ? ' ▲' : ' ▼') + '</span>' : '') + '</button></th>';
+    });
+}
+function osModuleDialog(title, html) {
+  var old = document.getElementById('os-modal');
+  var origin = old && old.osOrigin || document.activeElement;
+  OS.ui.modal(title, html);
+  var overlay = document.getElementById('os-modal');
+  overlay.osOrigin = origin;
+  var dialog = overlay.querySelector('[role=dialog]');
+  function focusable() {
+    return Array.prototype.filter.call(dialog.querySelectorAll('a[href], button, input, select, textarea, [tabindex]'), function (el) {
+      return !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0;
+    });
+  }
+  function keepFocus(e) {
+    if (e.key !== 'Tab' || !document.body.contains(overlay)) return;
+    var all = focusable(), index = all.indexOf(document.activeElement);
+    if (!all.length) return;
+    if (index < 0 || (e.shiftKey && index === 0) || (!e.shiftKey && index === all.length - 1)) {
+      e.preventDefault();
+      all[e.shiftKey ? all.length - 1 : 0].focus();
+    }
+  }
+  document.addEventListener('keydown', keepFocus);
+  var observer = new MutationObserver(function () {
+    if (document.body.contains(overlay)) return;
+    document.removeEventListener('keydown', keepFocus);
+    observer.disconnect();
+    if (!document.getElementById('os-modal') && origin && document.body.contains(origin)) origin.focus();
+  });
+  observer.observe(document.body, { childList: true });
+  var first = focusable()[0];
+  if (first) first.focus();
+}
+
 var ResearchUI = (function () {
   var api = {};
   var tabs = { projects:'Projects', experiments:'Experiments', strategies:'Strategies', datasets:'Datasets', integrity:'Integrity', knowledge:'Knowledge' };
@@ -2065,9 +2120,9 @@ var ResearchUI = (function () {
   function action(method) { return 'ResearchUI.' + method + '(' + Array.prototype.slice.call(arguments, 1).map(function (x) { return JSON.stringify(x); }).join(',') + ')'; }
   function badge(value) { return OS.ui.badge(value, value === 'hypothetical' ? 'warn' : 'info'); }
   function col(key, label, fmt) { return { key:key, label:label, fmt:fmt }; }
-  function table(id, data, cols, empty) { return OS.ui.table('rl-' + id, data, cols, { empty:empty })
-      .replace('placeholder="Filter…"', 'placeholder="Filter…" aria-label="Filter table"')
-      .replace(/<th (onclick="[^"]+")>(.*?)<\/th>/g, '<th scope="col"><button class="rl-sort" type="button" $1>$2</button></th>'); }
+  function table(id, data, cols, empty) {
+    return osModuleTable(OS.ui.table('rl-' + id, data, cols, { empty:empty }), 'rl-sort');
+  }
   function section(title, content) { return '<section class="card rl-detail"><h3>' + esc(title) + '</h3>' + content + '</section>'; }
   function details(row, labels) {
     var items = {};
@@ -2099,7 +2154,7 @@ var ResearchUI = (function () {
         error.textContent = e.message || String(e);
       }).finally(function () { btn.disabled = false; });
     };
-    OS.ui.modal(title, OS.ui.form('rl-form', fields, label, 'ResearchUI.submit(event)'));
+    osModuleDialog(title, OS.ui.form('rl-form', fields, label, 'ResearchUI.submit(event)'));
     var form = document.getElementById('rl-form');
     form.insertAdjacentHTML('beforeend', '<div class="os-err" role="alert"></div>');
     form.querySelector('input, select, textarea, button').focus();
@@ -2194,7 +2249,7 @@ var ResearchUI = (function () {
     modal('Ask the research assistant',[{name:'question',type:'textarea',label:'Research question',help:'Ask about the methodology, robustness, interpretation or next experiment.'}],
       'Analyze',function (values) {
         return OS.call('research.aiReview',{experimentId:id,compareId:compareId,question:values.question}).then(function (result) {
-          OS.ui.modal('Research analysis','<p class="rl-notes" role="status">' + esc(result.setup || result.error || (result.claims || []).map(function (claim) { return claim.text + ' [' + claim.ids.join(', ') + ']'; }).join('\n\n') || 'No response received.') + '</p>');
+          osModuleDialog('Research analysis','<p class="rl-notes" role="status">' + esc(result.setup || result.error || (result.claims || []).map(function (claim) { return claim.text + ' [' + claim.ids.join(', ') + ']'; }).join('\n\n') || 'No response received.') + '</p>');
         });
       });
   };
@@ -2292,7 +2347,7 @@ var ResearchUI = (function () {
     }).join('');
     var names = matrix.series.map(function (series, i) { return '<li value="' + (i + 1) + '">' + esc(series.label) + '</li>'; }).join('');
     return chart('Return correlation',body,top + step * matrix.series.length + 4) + '<ol>' + names + '</ol>' +
-      '<details><summary>Paired sample counts</summary><div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th scope="col">Series</th>' +
+      '<details><summary>Paired sample counts</summary><div class="os-tbl-wrap" tabindex="0" role="region" aria-label="Correlation results"><table class="os-tbl"><thead><tr><th scope="col">Series</th>' +
       matrix.series.map(function (s) { return '<th scope="col">' + esc(s.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
       rows + '</tbody></table></div><p class="dim">Cells need at least three dated returns and nonzero variance.</p></details>';
   }
@@ -2429,6 +2484,9 @@ var ResearchUI = (function () {
   .dj-workspace, .dj-card { display:grid; gap:14px; min-width:0; }
   .dj-workspace .os-nav a, .dj-workspace .os-btn, #dj-form .os-btn { min-height:44px; }
   .dj-workspace .os-nav a, .dj-workspace a.os-btn { display:inline-flex; align-items:center; }
+  .dj-notes .os-kv { grid-template-columns:minmax(0,min(42%,16rem)) minmax(0,1fr); }
+  .dj-workspace .os-tbl-wrap { max-width:100%; }
+  .dj-workspace h2, .dj-workspace h3 { overflow-wrap:anywhere; }
   .dj-workspace :focus-visible, #dj-form :focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
   .dj-spread { justify-content:space-between; }
   .dj-columns { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr)); gap:12px; }
@@ -2461,9 +2519,9 @@ var DecisionUI = (function () {
     return '<button class="os-btn" type="button" onclick="' + esc(expression) + '">' + esc(label) + '</button>';
   }
   function col(key, label, fmt) { return {key:key,label:label,fmt:fmt}; }
-  function table(id, rows, cols, empty) { return OS.ui.table('dj-' + id,rows,cols,{empty:empty})
-      .replace('placeholder="Filter…"', 'placeholder="Filter…" aria-label="Filter table"')
-      .replace(/<th (onclick="[^"]+")>(.*?)<\/th>/g, '<th scope="col"><button class="dj-sort" type="button" $1>$2</button></th>'); }
+  function table(id, rows, cols, empty) {
+    return osModuleTable(OS.ui.table('dj-' + id,rows,cols,{empty:empty}), 'dj-sort');
+  }
   function block(title, content) { return '<section class="card dj-card"><h3>' + esc(title) + '</h3>' + content + '</section>'; }
   function detail(row, map) {
     var values = {};
@@ -2505,7 +2563,7 @@ var DecisionUI = (function () {
         err.textContent = e.message || String(e);
       }).finally(function () { button.disabled = false; });
     };
-    OS.ui.modal(title,(hint ? '<p class="dim">' + esc(hint) + '</p>' : '') +
+    osModuleDialog(title,(hint ? '<p class="dim">' + esc(hint) + '</p>' : '') +
       OS.ui.form('dj-form',fields,label,'DecisionUI.submit(event)'));
     document.getElementById('dj-form').insertAdjacentHTML('beforeend','<div class="os-err" role="alert"></div>');
     focusDialog();
@@ -2631,7 +2689,7 @@ var DecisionUI = (function () {
       coach ? 'Ask coach' : 'Analyze',function (values) {
         var input = coach ? {question:values.question,filters:filters()} : {id:id,question:values.question};
         return OS.call(coach ? 'decisions.coach' : 'decisions.analyze',input).then(function (result) {
-          OS.ui.modal(coach ? 'Coaching response' : 'Decision analysis','<p class="dj-notes" role="status">' +
+          osModuleDialog(coach ? 'Coaching response' : 'Decision analysis','<p class="dj-notes" role="status">' +
             esc(result.setup || result.error || (result.claims || []).map(function (claim) { return claim.text + ' [' + claim.ids.join(', ') + ']'; }).join('\n\n') || 'No response received.') + '</p>');
           focusDialog();
         });
@@ -2748,7 +2806,7 @@ var DecisionUI = (function () {
   }
   function quadrants(data,all) {
     var quadrants = data.quadrants;
-    return '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th scope="col">Process</th><th scope="col">Good outcome</th><th scope="col">Poor outcome</th></tr></thead><tbody>' +
+    return '<div class="os-tbl-wrap" tabindex="0" role="region" aria-label="Decision and outcome quality grid"><table class="os-tbl"><thead><tr><th scope="col">Process</th><th scope="col">Good outcome</th><th scope="col">Poor outcome</th></tr></thead><tbody>' +
       quality.map(function (process) {
         return '<tr><th scope="row">' + process + ' process</th>' + quality.map(function (outcome) {
           var cell = quadrants.find(function (r) { return r.decisionQuality === process && r.outcomeQuality === outcome; });
@@ -2794,7 +2852,7 @@ var DecisionUI = (function () {
     var nav = '<nav class="os-nav" aria-label="Decision Journal">' + Object.keys(tabs).map(function (tab) {
       return '<a href="' + href(tab) + '"' + (sub === tab ? ' class="on" aria-current="page"' : '') + '>' + tabs[tab] + '</a>';
     }).join('') + '</nav>';
-    var body = sub === 'analytics' ? '<h2>Decision analytics</h2><details><summary>Filter records</summary>' + filterForm() + '</details>' +
+    var body = sub === 'analytics' ? '<h2>Decision analytics</h2><details' + (Object.keys(filters()).some(function (k) { return !!filters()[k]; }) ? ' open' : '') + '><summary>Filter records</summary>' + filterForm() + '</details>' +
       OS.ui.view(OS.load('decisions.workspace',filters()),analytics) : sub === 'coach' ?
       block('AI coach','<p>Ask about patterns, assumptions or lessons in your decisions.</p>' + btn('Ask the AI coach','ask')) :
       OS.ui.view(OS.load('decisions.workspace',{}),function (data) { return journal(data,args[0] ? decodeURIComponent(args[0]) : ''); });
@@ -4349,7 +4407,7 @@ var TS = (function () {
   /* Tutor graph components (claude1 2026-12-07): every GRAPH type of the tutor contract as plain SVG + the interactive Graph Lab */
   .tv-fig { margin: 0; }
   .tv-svg { width: 100%; height: auto; display: block; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; }
-  .tv-svg .ax { stroke: rgba(255, 255, 255, .22); stroke-width: 1; }
+  .tv-svg .ax { stroke: var(--os-ink-axis, rgba(255, 255, 255, .22)); stroke-width: 1; }
   .tv-svg .tk { fill: var(--muted); font: 10px var(--mono); }
   .tv-svg .curve { fill: none; stroke: var(--blue); stroke-width: 2; }
   .tv-svg .curve2 { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-dasharray: 5 4; }
@@ -4372,6 +4430,9 @@ var TS = (function () {
   .tvl-num { font: 600 13px var(--mono); color: var(--text); }
   .tvl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
   .tvl-tabs button { font: 600 12px inherit; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+  .tvl-tabs button { min-height: 34px; }
+  .tvl-tabs button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  @media (max-width: 640px) { .tvl-tabs button { min-height: 40px; } }
   .tvl-tabs button.on { color: var(--text); background: var(--card2); }
   .tv-ztab { font: 11px var(--mono); border-collapse: collapse; }
   .tv-ztab td, .tv-ztab th { padding: 2px 5px; text-align: right; border-bottom: 1px solid var(--line); }
@@ -5030,6 +5091,9 @@ var TS = (function () {
   /* Tutor pages (Module 8, claude1 2026-12-07) */
   .tu-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 14px; }
   .tu-tabs a { padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); border: 1px solid transparent; }
+  .tu-tabs a { min-height: 34px; display: inline-flex; align-items: center; }
+  .tu-tabs a:focus-visible, .tu-choices label:focus-within, .tu-conf label:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+  @media (max-width: 640px) { .tu-tabs a, .tu-conf label { min-height: 40px; } }
   .tu-tabs a.on { color: var(--text); border-color: var(--line); background: var(--card2); }
   .tu-stem { font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
   .tu-item { display: grid; gap: 12px; }
@@ -5041,262 +5105,237 @@ var TS = (function () {
   .tu-ok { color: var(--green); font-weight: 600; } .tu-bad { color: var(--red); font-weight: 600; }
   .tu-hint { border-left: 3px solid var(--amber); padding: 6px 10px; background: var(--card2); border-radius: 0 8px 8px 0; font-size: 14px; }
   .tu-timer { font: 600 18px var(--mono); }
-  .tu-formula { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .tu-formula { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 14px; }
+  @media (max-width: 480px) { .tu-formula dl { grid-template-columns: 1fr; } .tu-formula dd { margin-bottom: 6px; } }
   .tu-formula dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
   .tu-formula dt { color: var(--muted); } .tu-formula dd { margin: 0; font-family: var(--mono); }
   .tu-label { font: 600 11px var(--mono); color: var(--violet); letter-spacing: .04em; text-transform: uppercase; }
 </style>
 <script>
   // ======================= Personal OS · Tutor =======================
-  // Engine-first: every page uses codex1's tutor.* functions (BKT learner model, FSRS scheduling, item bank, AI generation) when they
-  // are registered. Until then Practice, Learn and Exam run on the page with codex2's deterministic generators (window.TS), clearly
-  // marked as not saved; Graph Lab, tables and the formula sheet need no server at all. Nothing here invents a number.
+  // Pages over codex1's engine (docs/TUTOR_INTERFACES.md): BKT mastery, FSRS reviews, adaptive next item, 3-level hints, step checking,
+  // timed exams, readiness with an uncertainty band, material + AI. Items never carry answers until tutor.attempt grades them.
+  // The Graph lab (ui_tutor_viz.html) and the formula sheet need no server.
   (function () {
     var TABS = [['', 'Home'], ['practice', 'Practice'], ['review', 'Review'], ['learn', 'Learn'], ['exam', 'Exam'], ['ask', 'Ask'], ['explain', 'Explain back'],
       ['lab', 'Graph lab'], ['formulas', 'Formula sheet'], ['analytics', 'Analytics'], ['material', 'Material']];
     var ENGINE_MISSING = /Unknown OS function/;
+    var CONF = [[0.2, 'guess'], [0.4, 'unsure'], [0.6, 'maybe'], [0.8, 'likely'], [0.95, 'certain']]; // engine takes a probability 0–1
     function tabs(sub) {
       return '<div class="tu-tabs" role="tablist">' + TABS.map(function (t) {
         return '<a role="tab" aria-selected="' + (sub === t[0]) + '" class="' + (sub === t[0] ? 'on' : '') + '" href="#/os/tutor' + (t[0] ? '/' + t[0] : '') + '">' + esc(t[1]) + '</a>';
       }).join('') + '</div>';
     }
-    function TSok() { return !!(window.TS && typeof TS.generate === 'function' && Array.isArray(TS.skills)); }
-    // engine state for a call: {missing} when codex1's engine has not registered it yet
-    function engine(name, args) {
+    function topic() { return OS.state.tuTopic || 'sta301'; }
+    function missing(fn) { return '<div class="card"><p><b>The Tutor engine is not installed in this deployment.</b> This page needs <code>' + esc(fn) + '</code>.</p></div>'; }
+    function view(name, args, body) { // OS.load + engine-missing state
       var st = OS.load(name, args || {});
-      return { st: st, missing: !!(st.error && ENGINE_MISSING.test(st.error)) };
+      if (st.error && ENGINE_MISSING.test(st.error)) return missing(name);
+      return OS.ui.view(st, body);
     }
-    function missing(fn, extra) {
-      return '<div class="card"><p><b>The Tutor engine is not installed yet.</b> This page fills in once codex1\'s engine registers <code>' + esc(fn) + '</code>.</p>' + (extra || '') + '</div>';
-    }
-    function localNote() { return '<p class="os-badge warn" style="display:inline-block">Running on this page with the built-in STA301 generators: answers are checked exactly, but progress is not saved until the Tutor engine is installed.</p>'; }
     function blur() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
     function paint() { blur(); OS.rerender(); }
-    function rand() { return Math.floor(Math.random() * 1e9); }
-
-    // ---------- items (approved TS item shape) ----------
-    function itemId(it) { return it.id || [it.skillIds && it.skillIds[0], it.seed, it.difficulty].join(':'); }
-    function check(it, resp) {
-      if (window.TS && typeof TS.check === 'function') return TS.check(it, resp);
-      var a = it.answer || {}, ms = it.misconceptions || [];
-      if (a.type === 'number') {
-        var v = parseFloat(resp), tol = a.tolerance == null ? 1e-4 : a.tolerance, ok = isFinite(v) && Math.abs(v - a.value) <= tol;
-        var mis = ok ? null : ms.filter(function (m) { return isFinite(m.answer) && Math.abs(v - m.answer) <= tol; })[0];
-        return { correct: ok, misconception: mis ? mis.code : null, feedback: ok ? 'Correct.' : mis ? mis.feedback : 'Not quite. Compare your work with the solution steps.' };
-      }
-      var okc = resp === a.id, misc = okc ? null : ms.filter(function (m) { return m.answer === resp; })[0];
-      return { correct: okc, misconception: misc ? misc.code : null, feedback: okc ? 'Correct.' : misc ? misc.feedback : 'Not quite. Compare your work with the solution steps.' };
-    }
-    function answerText(a) {
-      if (!a) return '';
-      if (a.type === 'number') return TV.fmt(a.value);
-      var c = (a.choices || []).filter(function (x) { return x.id === a.id; })[0];
-      return c ? c.text : a.id;
-    }
+    function pct(x) { return x == null ? '–' : Math.round(x * 100) + '%'; }
+    function skillName(id) { var s = (OS.state['tutor.skills' + JSON.stringify({ topicId: topic() })] || {}).data || []; var k = s.filter(function (x) { return x.id === id; })[0]; return k ? k.name : id; }
+    function choiceText(choices, id) { var c = (choices || []).filter(function (x) { return x.id === id; })[0]; return c ? c.text : id; }
+    function show(v, choices) { return typeof v === 'number' ? TV.fmt(v) : choiceText(choices, v); }
     function givens(g) {
       if (!g || typeof g !== 'object' || !Object.keys(g).length) return '';
       var o = {};
-      Object.keys(g).forEach(function (k) { o[k.replace(/([A-Z])/g, ' $1').toLowerCase()] = typeof g[k] === 'number' ? TV.fmt(g[k]) : typeof g[k] === 'object' ? JSON.stringify(g[k]) : g[k]; });
+      Object.keys(g).forEach(function (k) { var v = g[k]; o[k.replace(/([A-Z])/g, ' $1').toLowerCase()] = typeof v === 'number' ? TV.fmt(v) : Array.isArray(v) ? v.map(function (x) { return typeof x === 'number' ? TV.fmt(x) : x; }).join(', ') : typeof v === 'object' ? JSON.stringify(v) : v; });
       return OS.ui.kv(o);
     }
-    // hints in 3 levels (nudge, strategy, worked step); the engine's tutor.hint when present, else from the item's own steps
-    function localHint(it, level) {
-      var st = it.steps || [];
-      if (!st.length) return 'No hints for this item.';
-      if (level === 1) return 'Start here: ' + st[0].prompt;
-      if (level === 2) return 'Plan: ' + st.map(function (s, i) { return (i + 1) + ') ' + s.prompt; }).join('  ');
-      return 'Worked first step: ' + st[0].prompt + ' → ' + answerText(st[0].answer) + '. ' + (st[0].explanation || '');
+    function cites(list) { return (list || []).length ? '<div class="dim" style="font-size:12px">Sources: ' + list.map(function (c) { return esc(typeof c === 'string' ? c : c.id || c.chunkId || ''); }).join(', ') + '</div>' : ''; }
+    function respInput(id, type, choices, value, disabled, label) {
+      if (type === 'choice') return '<div class="tu-choices" role="radiogroup" aria-label="' + esc(label) + '">' + (choices || []).map(function (c) {
+        return '<label><input type="radio" name="' + id + '" value="' + esc(c.id) + '"' + (disabled ? ' disabled' : '') + (value === c.id ? ' checked' : '') + '> ' + esc(c.text) + '</label>'; }).join('') + '</div>';
+      return '<input id="' + id + '" aria-label="' + esc(label) + '" inputmode="decimal" autocomplete="off" style="max-width:220px"' + (disabled ? ' disabled' : '') + ' value="' + esc(value == null ? '' : value) + '">';
     }
-    // one item, in any mode. S = session state {item, phase, hints, result, conf, started, stepMode, stepResults, fade}
-    function itemHtml(S, ctx) {
-      var it = S.item, a = it.answer || {}, done = S.phase === 'feedback', input;
-      if (a.type === 'choice') {
-        input = '<div class="tu-choices" role="radiogroup" aria-label="Answer">' + (a.choices || []).map(function (c) {
-          return '<label><input type="radio" name="tu-ans" value="' + esc(c.id) + '"' + (done ? ' disabled' : '') + (S.response === c.id ? ' checked' : '') + '> ' + esc(c.text) + '</label>';
-        }).join('') + '</div>';
-      } else input = '<label class="os-form" style="max-width:260px">Your answer<input id="os-f-tu-ans" inputmode="decimal" autocomplete="off"' + (done ? ' disabled' : '') + ' value="' + esc(S.response || '') + '"></label>';
-      var conf = '<div><div class="dim" style="font-size:12px;margin-bottom:4px">How sure are you? (needed: it trains your calibration)</div><div class="tu-conf" role="radiogroup" aria-label="Confidence">' +
-        [1, 2, 3, 4, 5].map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c + '"' + (S.conf === c ? ' checked' : '') + (done ? ' disabled' : '') + '> ' + ['guess', 'unsure', 'maybe', 'likely', 'certain'][c - 1] + '</label>'; }).join('') + '</div></div>';
+    function readResp(id, type) {
+      if (type === 'choice') { var c = document.querySelector('input[name="' + id + '"]:checked'); return c ? c.value : ''; }
+      var el = document.getElementById(id), v = el ? el.value.trim() : '';
+      return v === '' ? '' : parseFloat(v);
+    }
+    function readConf() { var c = document.querySelector('input[name="tu-conf"]:checked'); return c ? +c.value : null; }
+
+    // ---------- one item (practice / review / learn) ----------
+    function itemHtml(S) {
+      var it = S.item, done = S.phase === 'feedback', R = S.result;
+      var conf = '<div><div class="dim" style="font-size:12px;margin-bottom:4px">How sure are you? (required: it trains your calibration and spaces your reviews)</div><div class="tu-conf" role="radiogroup" aria-label="Confidence">' +
+        CONF.map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c[0] + '"' + (S.conf === c[0] ? ' checked' : '') + (done ? ' disabled' : '') + '> ' + c[1] + '</label>'; }).join('') + '</div></div>';
       var hints = (S.hints || []).map(function (h, i) { return '<div class="tu-hint"><b>Hint ' + (i + 1) + '</b> ' + esc(h) + '</div>'; }).join('');
-      var steps = '';
-      if (S.stepMode && !done) steps = '<div class="card tu-steps"><div class="tu-label">Step by step</div><ol>' + (it.steps || []).map(function (st, i) {
+      var steps = !S.stepMode || done ? '' : '<div class="card tu-steps"><div class="tu-label">Step by step (each step is checked by the engine)</div><ol>' + (it.steps || []).map(function (st, i) {
         var r = (S.stepResults || {})[i];
-        return '<li>' + esc(st.prompt) + ' <span class="os-row" style="display:inline-flex"><input id="os-f-tu-step-' + i + '" style="width:120px" inputmode="decimal" value="' + esc(r ? r.value : '') + '">' +
-          '<button class="os-btn" onclick="TU.checkStep(' + i + ')">Check</button>' + (r ? (r.ok ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗ ' + esc(r.msg) + '</span>') : '') + '</span></li>';
+        return '<li>' + esc(st.prompt) + '<div class="os-row" style="margin-top:4px">' + respInput('os-f-tu-step-' + i, st.responseType, st.choices, r ? r.value : '', false, 'Answer to step ' + (i + 1)) +
+          '<button class="os-btn" onclick="TU.checkStep(' + i + ')">Check step</button>' + (r ? (r.correct ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗ ' + esc(r.feedback || '') + '</span>') : '') + '</div></li>';
       }).join('') + '</ol></div>';
       var fb = '';
       if (done) {
-        var R = S.result;
-        fb = '<div class="card"><div class="' + (R.correct ? 'tu-ok' : 'tu-bad') + '">' + (R.correct ? 'Correct' : 'Not correct') + '</div><p>' + esc(R.feedback || '') + '</p>' +
-          (R.misconception ? '<p class="dim">Misconception: ' + esc(R.misconception) + '</p>' : '') + '<p>Answer: <b>' + esc(answerText(a)) + '</b></p>' +
-          (R.pLAfter != null ? '<p class="dim">Mastery estimate for this skill: ' + Math.round(R.pLBefore * 100) + '% → ' + Math.round(R.pLAfter * 100) + '%' + (R.nextReviewAt ? ' · next review ' + esc(TW_WHEN(R.nextReviewAt)) : '') + '</p>' : '') +
-          '<div class="tu-steps"><div class="tu-label">Worked solution</div><ol>' + (it.steps || []).map(function (st) {
-            return '<li>' + esc(st.prompt) + ' → <b>' + esc(answerText(st.answer)) + '</b>' + (st.explanation ? '<div class="dim">' + esc(st.explanation) + '</div>' : '') + '</li>'; }).join('') + '</ol></div>' +
-          '<label class="os-form" style="margin-top:10px">Explain in one sentence why the method works (self-explanation)<textarea id="os-f-tu-why" rows="2">' + esc(S.why || '') + '</textarea></label>' +
+        var sol = R.solution || {};
+        fb = '<div class="card" role="status" aria-live="polite"><div class="' + (R.correct ? 'tu-ok' : 'tu-bad') + '">' + (R.correct ? 'Correct' : 'Not correct') + '</div><p>' + esc(R.feedback || '') + '</p>' +
+          (R.misconception ? '<p class="dim">Likely misconception: ' + esc(R.misconception) + '</p>' : '') +
+          (sol.answer != null ? '<p>Answer: <b>' + esc(show(sol.answer, it.choices)) + '</b></p>' : '') +
+          (R.model ? '<p class="dim">Mastery of ' + esc(skillName(S.skillId || (it.skillIds || [])[0])) + ': ' + pct(S.masteryBefore) + ' → <b>' + pct(R.model.mastery) + '</b>' + (R.model.mastered ? ' (mastered)' : '') +
+            (R.review && R.review.dueAt ? ' · next review ' + esc(TW_WHEN(R.review.dueAt)) : '') + '</p>' : '') +
+          ((sol.steps || []).length ? '<div class="tu-steps"><div class="tu-label">Worked solution</div><ol>' + sol.steps.map(function (s) { return '<li>' + esc(typeof s === 'string' ? s : s.prompt || '') + '</li>'; }).join('') + '</ol></div>' : '') +
+          '<label class="os-form" style="margin-top:10px">Explain in one sentence why this method works (self-explanation; for you, not graded)<textarea id="os-f-tu-why" rows="2"></textarea></label>' +
           '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.next()">Next problem</button></div></div>';
       }
-      return '<div class="tu-item card">' + (it.source === 'ai' ? '<span class="tu-label">AI-generated item</span>' : '') +
-        '<div class="tu-stem">' + esc(it.stem) + '</div>' + givens(it.givens) + (it.graph ? TV.render(it.graph, { hide: !done }) : '') +
-        (done ? '' : input + conf + hints + steps + '<div class="os-row"><button class="os-btn primary" onclick="TU.submit()">Check answer</button>' +
+      return '<div class="tu-item card">' + (it.source === 'ai' ? '<span class="tu-label">AI-generated item</span>' : '') + (S.phase0 ? '<span class="tu-label">' + esc(S.phase0) + '</span>' : '') +
+        '<div class="tu-stem">' + esc(it.stem) + '</div>' + givens(it.givens) + (it.graph ? TV.render(it.graph, { hide: !done }) : '') + cites(it.citations) +
+        (done ? '' : respInput('os-f-tu-ans', it.responseType, it.choices, S.response, false, 'Your answer') + conf + hints + steps +
+          '<div class="os-row"><button class="os-btn primary" onclick="TU.submit()">Check answer</button>' +
           ((S.hints || []).length < 3 ? '<button class="os-btn" onclick="TU.hint()">Hint ' + ((S.hints || []).length + 1) + ' of 3</button>' : '') +
-          '<button class="os-btn" onclick="TU.toggleSteps()">' + (S.stepMode ? 'Hide steps' : 'Solve step by step') + '</button>' + (ctx && ctx.skip ? '<button class="os-btn" onclick="TU.next()">Skip</button>' : '') + '</div>') + fb + '</div>';
-    }
-    function readResponse(it) {
-      if ((it.answer || {}).type === 'choice') { var c = document.querySelector('input[name="tu-ans"]:checked'); return c ? c.value : ''; }
-      var el = document.getElementById('os-f-tu-ans'); return el ? el.value.trim() : '';
-    }
-    function readConf() { var c = document.querySelector('input[name="tu-conf"]:checked'); return c ? +c.value : 0; }
-
-    // ---------- practice (adaptive with the engine; local generators otherwise) ----------
-    function skillsList() {
-      var e = engine('tutor.skills', {});
-      if (!e.missing && e.st.data) return e.st.data;
-      return TSok() ? TS.skills : [];
+          ((it.steps || []).length ? '<button class="os-btn" onclick="TU.toggleSteps()">' + (S.stepMode ? 'Hide steps' : 'Solve step by step') + '</button>' : '') +
+          '<button class="os-btn" onclick="TU.next()">Skip</button></div>') + fb + '</div>';
     }
     function practiceView(mode) {
-      var S = OS.state.tuS && OS.state.tuS.mode === mode ? OS.state.tuS : null, eng = engine('tutor.home', {});
-      if (eng.st.data == null && !eng.missing && !eng.st.error) return OS.ui.skeleton(3);
-      var local = eng.missing;
-      if (mode === 'review' && local) return missing('tutor.next', '<p>Spaced review needs the saved learner model (FSRS schedule). Practice and Exam already work on this page.</p>');
-      if (local && !TSok()) return missing('tutor.next', '<p>Local practice also needs codex2\'s STA301 generators (TS) on the page; they arrive with the same release.</p>');
-      var skills = skillsList(), sel = OS.state.tuSkill || '', diff = OS.state.tuDiff || 2;
-      var head = (local ? localNote() : '') + '<div class="os-row" style="margin-bottom:10px"><label class="os-form" style="display:flex;gap:6px;align-items:center">Skill <select id="os-f-tu-skill" onchange="TU.setSkill(this.value)">' +
-        '<option value="">' + (local ? 'Mixed (exam-weighted)' : 'Let the tutor choose (adaptive)') + '</option>' + skills.map(function (s) {
-          return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + (s.pL != null ? ' · ' + Math.round(s.pL * 100) + '%' : '') + '</option>'; }).join('') + '</select></label>' +
-        (local ? '<label class="os-form" style="display:flex;gap:6px;align-items:center">Difficulty <select id="os-f-tu-diff" onchange="TU.setDiff(this.value)">' + [1, 2, 3, 4, 5].map(function (d) { return '<option' + (d === diff ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></label>' : '') +
-        (S && S.session ? '<span class="dim">This session: ' + S.session.correct + ' / ' + S.session.n + ' correct</span>' : '') + '</div>';
-      if (!S || !S.item) return head + '<div class="card"><p>' + (mode === 'review' ? 'Due reviews come first, then the items you are most likely to forget.' : 'Problems are chosen to keep your success rate around 70–85% (desirable difficulty) and interleave related skills.') +
-        '</p><button class="os-btn primary" onclick="TU.start(\'' + mode + '\')">' + (mode === 'review' ? 'Start review' : 'Start practice') + '</button>' + (S && S.error ? '<div class="os-err">' + esc(S.error) + '</div>' : '') + '</div>';
-      return head + (S.reason ? '<p class="dim" style="font-size:12px">Why this problem: ' + esc(S.reason) + (S.predictedSuccess != null ? ' · predicted success ' + Math.round(S.predictedSuccess * 100) + '%' : '') + '</p>' : '') + itemHtml(S, { skip: true });
-    }
-    // exam-weighted random skill for local mode
-    function pickSkill() {
-      var sk = TS.skills, tot = sk.reduce(function (t, s) { return t + (s.examWeight || 0.05); }, 0), r = Math.random() * tot;
-      for (var i = 0; i < sk.length; i++) { r -= sk[i].examWeight || 0.05; if (r <= 0) return sk[i].id; }
-      return sk[sk.length - 1].id;
-    }
-    function localItem(skillId, diff) {
-      var seed = rand(), sid = skillId || pickSkill(), it = TS.generate(sid, seed, diff || 2);
-      it.id = it.id || sid + ':' + seed + ':' + (diff || 2); it.skillIds = it.skillIds || [sid]; it.seed = seed; it.difficulty = diff || 2; it.source = it.source || 'generator';
-      return it;
-    }
-
-    // ---------- learn: worked example -> faded example -> independent problem ----------
-    function learnView() {
-      var e = engine('tutor.lesson', { skillId: OS.state.tuSkill || '' });
-      var local = e.missing || !OS.state.tuSkill;
-      if (!local) return OS.ui.view(e.st, function (L) {
-        return (L.sections || []).map(function (s) {
-          return '<div class="card" style="margin-bottom:12px"><div class="tu-label">' + esc(s.kind) + '</div>' + (s.title ? '<h3 class="label">' + esc(s.title) + '</h3>' : '') + '<div class="tu-stem">' + esc(s.text || '') + '</div>' +
-            (s.graph ? TV.render(s.graph) : '') + (s.item ? '<p><a href="#/os/tutor/practice" onclick="TU.setSkill(\'' + esc(OS.state.tuSkill) + '\')">Try one like it in Practice</a></p>' : '') + '</div>';
-        }).join('') || OS.ui.empty('No lesson for this skill yet.');
+      var S = OS.state.tuS && OS.state.tuS.mode === mode ? OS.state.tuS : null;
+      var head = view('tutor.skills', { topicId: topic() }, function (skills) {
+        var sel = OS.state.tuSkill || '';
+        return '<div class="os-row" style="margin-bottom:10px"><label class="os-form" style="display:flex;gap:6px;align-items:center">Skill <select id="os-f-tu-skill" onchange="TU.setSkill(this.value)">' +
+          '<option value="">' + (mode === 'review' ? 'Whatever is due' : 'Let the tutor choose (adaptive)') + '</option>' + skills.map(function (s) {
+            return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + ' · ' + pct(s.mastery) + '</option>'; }).join('') + '</select></label>' +
+          (S && S.session ? '<span class="dim">This session: ' + S.session.correct + ' / ' + S.session.n + ' correct</span>' : '') + '</div>';
       });
-      if (!TSok()) return missing('tutor.lesson');
-      var skills = TS.skills, sel = OS.state.tuSkill || (skills[0] && skills[0].id), L = OS.state.tuLesson;
-      if (!L || L.skill !== sel) L = OS.state.tuLesson = { skill: sel, worked: localItem(sel, 2), faded: localItem(sel, 2), stage: 0 };
-      var sk = skills.filter(function (s) { return s.id === sel; })[0] || {};
-      var head = localNote() + '<label class="os-form" style="display:flex;gap:6px;align-items:center;margin-bottom:10px">Skill <select id="os-f-tu-lskill" onchange="TU.setSkill(this.value);OS.state.tuLesson=null;OS.rerender()">' +
-        skills.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></label>' +
-        (sk.description ? '<div class="card" style="margin-bottom:12px"><div class="tu-label">Idea</div><p>' + esc(sk.description) + '</p></div>' : '');
-      var w = L.worked, worked = '<div class="card" style="margin-bottom:12px"><div class="tu-label">1 · Worked example (read every step)</div><div class="tu-stem">' + esc(w.stem) + '</div>' + givens(w.givens) +
-        (w.graph ? TV.render(w.graph) : '') + '<div class="tu-steps"><ol>' + (w.steps || []).map(function (s) { return '<li>' + esc(s.prompt) + ' → <b>' + esc(answerText(s.answer)) + '</b><div class="dim">' + esc(s.explanation || '') + '</div></li>'; }).join('') +
-        '</ol></div><p>Answer: <b>' + esc(answerText(w.answer)) + '</b></p>' + (L.stage === 0 ? '<button class="os-btn primary" onclick="OS.state.tuLesson.stage=1;OS.rerender()">I followed it: next</button>' : '') + '</div>';
-      if (L.stage === 0) return head + worked;
-      var f = L.faded, n = (f.steps || []).length, shown = Math.max(0, n - 1);
-      var faded = '<div class="card" style="margin-bottom:12px"><div class="tu-label">2 · Faded example (the last step is yours)</div><div class="tu-stem">' + esc(f.stem) + '</div>' + givens(f.givens) +
-        '<div class="tu-steps"><ol>' + (f.steps || []).map(function (s, i) {
-          if (i < shown) return '<li>' + esc(s.prompt) + ' → <b>' + esc(answerText(s.answer)) + '</b></li>';
-          var r = (L.fadeResult || {});
-          return '<li>' + esc(s.prompt) + ' <input id="os-f-tu-fade" style="width:120px" inputmode="decimal" value="' + esc(r.value || '') + '"> <button class="os-btn" onclick="TU.checkFade()">Check</button> ' +
-            (r.value != null ? (r.ok ? '<span class="tu-ok">✓ ' + esc(answerText(s.answer)) + '</span>' : '<span class="tu-bad">✗ ' + esc(r.msg) + '</span>') : '') + '</li>';
-        }).join('') + '</ol></div>' + (L.stage === 1 && L.fadeResult && L.fadeResult.ok ? '<button class="os-btn primary" onclick="OS.state.tuLesson.stage=2;TU.startWith(\'learn\')">Now one on your own</button>' : '') + '</div>';
-      if (L.stage === 1) return head + worked + faded;
-      var S = OS.state.tuS && OS.state.tuS.mode === 'learn' ? OS.state.tuS : null;
-      return head + faded + '<div class="tu-label" style="margin:6px 0">3 · Independent problem</div>' + (S && S.item ? itemHtml(S, {}) : '');
+      if (!S || (!S.item && !S.loading)) return head + '<div class="card"><p>' + (mode === 'review' ? 'Spaced review: the items you are about to forget come first (FSRS schedule, target retention 0.9).' :
+        mode === 'diagnostic' ? 'A short placement test: the tutor skips what you already know.' : 'Problems keep your predicted success near 70–85% and interleave related skills; worked and faded examples come first while a skill is new.') +
+        '</p><button class="os-btn primary" onclick="TU.start(\'' + mode + '\')">' + (mode === 'review' ? 'Start review' : mode === 'diagnostic' ? 'Start placement test' : 'Start practice') + '</button>' +
+        (S && S.error ? '<div class="os-err">' + esc(S.error) + '</div>' : '') + (S && S.info ? '<p>' + esc(S.info) + '</p>' : '') + '</div>';
+      if (S.loading) return head + OS.ui.skeleton(4);
+      return head + (S.phase0 === 'worked' ? '<p class="dim" style="font-size:12px">New skill: study the worked steps (use Hint 3 or step-by-step), then answer.</p>' : '') + itemHtml(S);
     }
 
-    // ---------- exam simulator ----------
+    // ---------- learn ----------
+    function learnView() {
+      return view('tutor.skills', { topicId: topic() }, function (skills) {
+        var sel = OS.state.tuSkill || (skills[0] && skills[0].id);
+        var pick = '<label class="os-form" style="display:flex;gap:6px;align-items:center;margin-bottom:10px">Skill <select id="os-f-tu-lskill" onchange="TU.setSkill(this.value);OS.rerender()">' +
+          skills.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + ' · ' + pct(s.mastery) + '</option>'; }).join('') + '</select></label>';
+        return pick + view('tutor.lesson', { topicId: topic(), skillId: sel }, function (L) {
+          var ex = L.example, phase = { worked: '1 · Worked example', faded: '2 · Faded example', independent: '3 · On your own' }[L.phase] || L.phase;
+          return '<div class="card" style="margin-bottom:12px"><div class="tu-label">' + esc(L.skill.unit || '') + '</div><h3 class="label">' + esc(L.skill.name) + '</h3><div class="tu-stem">' + esc(L.lesson || L.skill.description || '') + '</div>' +
+            ((L.formulas || []).length ? '<dl class="tu-formula" style="display:grid">' + L.formulas.map(function (f) { return '<dd>' + esc(typeof f === 'string' ? f : (f.name ? f.name + ': ' : '') + (f.formula || f.text || '')) + '</dd>'; }).join('') + '</dl>' : '') + cites(L.citations) + '</div>' +
+            (ex ? '<div class="card" style="margin-bottom:12px"><div class="tu-label">' + esc(phase) + '</div><div class="tu-stem">' + esc(ex.stem) + '</div>' + givens(ex.givens) + (ex.graph ? TV.render(ex.graph) : '') +
+              '<div class="tu-steps"><ol>' + (ex.steps || []).map(function (s) {
+                return '<li>' + esc(s.prompt) + (s.answer != null ? ' → <b>' + esc(show(s.answer, s.choices)) + '</b>' : '') + (s.explanation ? '<div class="dim">' + esc(s.explanation) + '</div>' : '') + '</li>'; }).join('') + '</ol></div>' +
+              (ex.answer != null ? '<p>Answer: <b>' + esc(show(ex.answer, ex.choices)) + '</b></p>' : '') + '</div>' : '') +
+            '<div class="os-row"><button class="os-btn primary" onclick="TU.setSkill(\'' + esc(sel) + '\');location.hash=\'/os/tutor/practice\';TU.start(\'learn\')">Practice this skill</button>' +
+            (L.explainPrompt ? '<a class="os-btn" href="#/os/tutor/explain" onclick="OS.state.tuExplainSkill=\'' + esc(sel) + '\'">Explain it back</a><span class="dim">' + esc(L.explainPrompt) + '</span>' : '') + '</div>';
+        });
+      });
+    }
+
+    // ---------- exam ----------
     function examView() {
-      var X = OS.state.tuExam, eng = engine('tutor.home', {});
-      var local = eng.missing;
-      if (local && !TSok()) return missing('tutor.examStart');
-      if (!X) return (local ? localNote() : '') + '<div class="card os-form" style="max-width:420px"><p>Timed, mixed and weighted like the exam. Answers are graded at the end with item-level analysis.</p>' +
+      var X = OS.state.tuExam;
+      if (!X) return '<div class="card os-form" style="max-width:420px"><p>Timed, mixed and weighted like the exam; graded at the end with item analysis. An unfinished exam resumes.</p>' +
         '<label>Questions<select id="os-f-tu-exn"><option>10</option><option selected>20</option><option>30</option></select></label>' +
         '<label>Minutes<select id="os-f-tu-exm"><option>15</option><option selected>40</option><option>75</option></select></label>' +
-        '<button class="os-btn primary" onclick="TU.examStart(this)">Start exam</button></div>';
-      if (X.graded) {
-        var by = {};
-        X.items.forEach(function (q, i) { var s = q.skillIds && q.skillIds[0] || '?', r = X.results[i]; by[s] = by[s] || { n: 0, ok: 0 }; by[s].n++; if (r.correct) by[s].ok++; });
-        var conf = X.results.filter(function (r) { return r.conf; }), meanConf = conf.length ? conf.reduce(function (t, r) { return t + (r.conf - 1) / 4; }, 0) / conf.length : null;
-        var acc = X.results.filter(function (r) { return r.correct; }).length / X.items.length;
-        return '<div class="card"><h3 class="label">Score: ' + Math.round(acc * 100) + '% (' + X.results.filter(function (r) { return r.correct; }).length + ' / ' + X.items.length + ')</h3>' +
-          (meanConf != null ? '<p class="dim">Average confidence ' + Math.round(meanConf * 100) + '% vs accuracy ' + Math.round(acc * 100) + '%: ' + (meanConf - acc > 0.1 ? 'overconfident' : acc - meanConf > 0.1 ? 'underconfident' : 'well calibrated') + '.</p>' : '') +
-          OS.ui.table('tu-exam-skill', Object.keys(by).map(function (k) { return { skill: k, n: by[k].n, ok: by[k].ok, pct: by[k].ok / by[k].n }; }), [
-            { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Correct' }, { key: 'n', label: 'Questions' }, { key: 'pct', label: 'Accuracy', fmt: function (v) { return Math.round(v * 100) + '%'; } }], { search: false, sort: 'pct' }) +
-          '<h3 class="label" style="margin-top:14px">Item analysis</h3>' + OS.ui.table('tu-exam-items', X.items.map(function (q, i) {
-            var r = X.results[i]; return { n: i + 1, skill: q.skillIds && q.skillIds[0], ok: r.correct, yours: r.response, right: answerText(q.answer), conf: r.conf, mis: r.misconception || '' };
+        '<button class="os-btn primary" onclick="TU.examStart(this)">Start exam</button>' + (OS.state.tuExamErr ? '<div class="os-err">' + esc(OS.state.tuExamErr) + '</div>' : '') + '</div>';
+      if (X.result) {
+        var r = X.result, by = {}, items = {};
+        X.items.forEach(function (q) { items[q.id] = q; });
+        (r.analysis || []).forEach(function (a) { var s = (a.skillIds || [])[0] || '?'; by[s] = by[s] || { n: 0, ok: 0 }; by[s].n++; if (a.correct) by[s].ok++; });
+        var confs = Object.keys(X.confs).map(function (k) { return X.confs[k]; }), meanConf = confs.length ? confs.reduce(function (t, c) { return t + c; }, 0) / confs.length : null, acc = r.total ? r.correct / r.total : 0;
+        return '<div class="card"><h3 class="label">Score ' + pct(r.score != null ? r.score : acc) + ' (' + r.correct + ' / ' + r.total + ')</h3>' +
+          (meanConf != null ? '<p class="dim">Average confidence ' + pct(meanConf) + ' vs accuracy ' + pct(acc) + ': ' + (meanConf - acc > 0.1 ? 'overconfident' : acc - meanConf > 0.1 ? 'underconfident' : 'well calibrated') + '.</p>' : '') +
+          OS.ui.table('tu-exam-skill', Object.keys(by).map(function (k) { return { skill: skillName(k), n: by[k].n, ok: by[k].ok, acc: by[k].ok / by[k].n }; }), [
+            { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Correct' }, { key: 'n', label: 'Questions' }, { key: 'acc', label: 'Accuracy', fmt: function (v) { return pct(v); } }], { search: false, sort: 'acc' }) +
+          '<h3 class="label" style="margin-top:14px">Item analysis</h3>' + OS.ui.table('tu-exam-items', (r.analysis || []).map(function (a, i) {
+            var q = items[a.itemId] || {};
+            return { n: i + 1, skill: skillName((a.skillIds || [])[0]), ok: a.correct, yours: a.response == null || a.response === '' ? '(blank)' : show(a.response, q.choices), right: show(a.answer, q.choices), feedback: a.feedback || '' };
           }), [{ key: 'n', label: '#' }, { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Result', fmt: function (v) { return v ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗</span>'; } },
-            { key: 'yours', label: 'Your answer' }, { key: 'right', label: 'Correct answer' }, { key: 'conf', label: 'Confidence' }, { key: 'mis', label: 'Likely misconception' }], { search: false }) +
+            { key: 'yours', label: 'Your answer' }, { key: 'right', label: 'Correct answer' }, { key: 'feedback', label: 'Feedback' }], { search: false }) +
           '<div class="os-row" style="margin-top:10px"><button class="os-btn primary" onclick="OS.state.tuExam=null;OS.rerender()">New exam</button></div></div>';
       }
-      var q = X.items[X.i], S = { item: q, phase: 'answer', hints: [], response: X.responses[X.i], conf: X.confs[X.i] };
-      return '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><b>Question ' + (X.i + 1) + ' of ' + X.items.length + '</b><span class="tu-timer" id="tu-timer" aria-live="off"></span></div>' +
-        itemHtml(S).replace(/<button class="os-btn" onclick="TU\.hint\(\)">[^<]*<\/button>|<button class="os-btn" onclick="TU\.toggleSteps\(\)">[^<]*<\/button>/g, '').replace('TU.submit()', 'TU.examAnswer()').replace('Check answer', X.i < X.items.length - 1 ? 'Save and next' : 'Save') +
-        '<div class="os-row" style="margin-top:10px">' + (X.i > 0 ? '<button class="os-btn" onclick="TU.examGo(-1)">Previous</button>' : '') + '<button class="os-btn danger" onclick="TU.examGrade()">Finish and grade</button></div>';
+      var q = X.items[X.i], saved = X.saved[q.id];
+      return '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><b>Question ' + (X.i + 1) + ' of ' + X.items.length + (saved ? ' <span class="dim">(answer saved)</span>' : '') + '</b><span class="tu-timer" id="tu-timer"></span></div>' +
+        '<div class="tu-item card"><div class="tu-stem">' + esc(q.stem) + '</div>' + givens(q.givens) + (q.graph ? TV.render(q.graph, { hide: true }) : '') +
+        respInput('os-f-tu-ans', q.responseType, q.choices, X.responses[q.id], false, 'Your answer') +
+        '<div class="tu-conf" role="radiogroup" aria-label="Confidence">' + CONF.map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c[0] + '"' + (X.confs[q.id] === c[0] ? ' checked' : '') + '> ' + c[1] + '</label>'; }).join('') + '</div>' +
+        '<div class="os-row"><button class="os-btn primary" onclick="TU.examSave(1)">' + (X.i < X.items.length - 1 ? 'Save and next' : 'Save') + '</button>' + (X.i > 0 ? '<button class="os-btn" onclick="TU.examSave(-1)">Previous</button>' : '') +
+        '<button class="os-btn danger" onclick="TU.examFinish(this)">Finish and grade</button></div>' + (X.err ? '<div class="os-err">' + esc(X.err) + '</div>' : '') + '</div>';
     }
 
-    // ---------- AI-backed pages (engine only) ----------
+    // ---------- AI pages ----------
     function askView() {
-      var e = engine('tutor.topics', {});
-      if (e.missing) return missing('tutor.ask', '<p>The Socratic tutor answers from your material and cites the passages it used.</p>');
       var A = OS.state.tuAsk;
-      return '<div class="card os-form"><label>Ask the tutor<textarea id="os-f-tu-q" rows="3" placeholder="Why does the t distribution have fatter tails than z?">' + esc(OS.state.tuAskQ || '') + '</textarea></label>' +
-        '<div class="os-row"><button class="os-btn primary" onclick="TU.ask(this)">Ask</button></div>' +
+      return '<div class="card os-form"><label>Ask the tutor (answers cite your material and skill records)<textarea id="os-f-tu-q" rows="3" placeholder="Why does the t distribution have fatter tails than z?">' + esc(OS.state.tuAskQ || '') + '</textarea></label>' +
+        '<div class="os-row"><button class="os-btn primary" onclick="TU.ask()">Ask</button></div>' +
         (A ? A.loading ? OS.ui.skeleton(3) : A.setup ? '<p>' + esc(A.setup) + '</p>' : A.error ? '<div class="os-err">' + esc(A.error) + '</div>' :
-          '<span class="tu-label">AI-generated answer</span><div class="tu-stem">' + esc(A.answer) + '</div>' + (A.citations || []).map(function (c) { return '<div class="tu-hint">' + esc(c.text) + '</div>'; }).join('') : '') + '</div>';
+          '<span class="tu-label">AI-generated answer</span>' + (A.claims || []).map(function (c) { return '<p>' + esc(c.text) + ((c.ids || []).length ? ' <span class="dim" style="font-size:12px">[' + esc(c.ids.join(', ')) + ']</span>' : '') + '</p>'; }).join('') : '') + '</div>';
     }
     function explainView() {
-      var e = engine('tutor.skills', {});
-      if (e.missing) return missing('tutor.explainBack', '<p>Explain a concept in your own words; the tutor grades it against a rubric (Feynman check).</p>');
-      var X = OS.state.tuExplain, skills = e.st.data || [];
-      return '<div class="card os-form"><label>Concept<select id="os-f-tu-exs">' + skills.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>'; }).join('') + '</select></label>' +
-        '<label>Explain it as if to a classmate<textarea id="os-f-tu-ext" rows="5"></textarea></label><div class="os-row"><button class="os-btn primary" onclick="TU.explain(this)">Grade my explanation</button></div>' +
-        (X ? X.setup ? '<p>' + esc(X.setup) + '</p>' : X.error ? '<div class="os-err">' + esc(X.error) + '</div>' : '<h3 class="label">Score ' + esc(X.score) + '</h3>' + (X.rubric || []).map(function (r) {
-          return '<div>' + (r.met ? '<span class="tu-ok">✓</span> ' : '<span class="tu-bad">✗</span> ') + esc(r.point) + '</div>'; }).join('') + '<p>' + esc(X.feedback || '') + '</p>' : '') + '</div>';
+      return view('tutor.skills', { topicId: topic() }, function (skills) {
+        var X = OS.state.tuExplain, sel = OS.state.tuExplainSkill || OS.state.tuSkill || (skills[0] && skills[0].id);
+        return '<div class="card os-form"><label>Concept<select id="os-f-tu-exs">' + skills.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></label>' +
+          '<label>Explain it as if to a classmate (Feynman check, graded against a rubric)<textarea id="os-f-tu-ext" rows="5"></textarea></label>' +
+          '<div class="tu-conf" role="radiogroup" aria-label="Confidence">' + CONF.map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c[0] + '"> ' + c[1] + '</label>'; }).join('') + '</div>' +
+          '<div class="os-row"><button class="os-btn primary" onclick="TU.explain(this)">Grade my explanation</button></div>' +
+          (X ? X.setup ? '<p>' + esc(X.setup) + '</p>' : X.error ? '<div class="os-err">' + esc(X.error) + '</div>' : '<h3 class="label">Score ' + pct(X.score) + '</h3>' + (X.criteria || []).map(function (r) {
+            return '<div>' + (r.met ? '<span class="tu-ok">✓</span> ' : '<span class="tu-bad">✗</span> ') + esc(r.id) + (r.evidence ? ' <span class="dim">“' + esc(r.evidence) + '”</span>' : '') + '</div>'; }).join('') + '<p>' + esc(X.feedback || '') + '</p>' : '') + '</div>';
+      });
     }
     function analyticsView() {
-      var e = engine('tutor.analytics', {});
-      if (e.missing) return missing('tutor.analytics', '<p>Mastery map, retention forecast, calibration, time per skill, error taxonomy and exam readiness with an uncertainty band, all computed from your saved attempts.</p>');
-      return OS.ui.view(e.st, function (A) {
-        var r = A.readiness;
-        return '<div class="os-grid"><div class="card"><h3 class="label">Exam readiness</h3>' + (r ? '<p style="font-size:28px;font-weight:600">' + Math.round(r.p * 100) + '%</p><p class="dim">likely range ' + Math.round(r.lo * 100) + '–' + Math.round(r.hi * 100) + '% · ' + esc(r.basis || '') + '</p>' : OS.ui.empty('Not enough attempts yet.')) + '</div>' +
-          '<div class="card"><h3 class="label">Mastery by skill</h3>' + OS.ui.table('tu-mastery', A.mastery || [], [{ key: 'skillId', label: 'Skill' }, { key: 'pL', label: 'Mastery', fmt: function (v) { return Math.round(v * 100) + '%'; } }], { search: false, sort: 'pL' }) + '</div>' +
-          '<div class="card"><h3 class="label">Calibration</h3>' + OS.ui.table('tu-cal', A.calibration || [], [{ key: 'bin', label: 'Confidence' }, { key: 'n', label: 'Answers' }, { key: 'meanConf', label: 'Said', fmt: function (v) { return Math.round(v * 100) + '%'; } },
-            { key: 'observed', label: 'Actually right', fmt: function (v) { return Math.round(v * 100) + '%'; } }], { search: false }) + '</div>' +
-          '<div class="card"><h3 class="label">Most common errors</h3>' + OS.ui.table('tu-err', A.errors || [], [{ key: 'code', label: 'Misconception' }, { key: 'n', label: 'Times' }, { key: 'example', label: 'Example' }], { search: false, sort: 'n' }) + '</div></div>';
+      return view('tutor.analytics', { topicId: topic() }, function (A) {
+        var r = A.readiness || {}, cal = A.calibration || {};
+        return '<div class="os-grid"><div class="card"><h3 class="label">Exam readiness</h3>' + (r.mean != null ? '<p style="font-size:28px;font-weight:600">' + pct(r.mean) + '</p><p class="dim">likely range ' + pct(r.lower) + '–' + pct(r.upper) +
+            ' · evidence on ' + r.observedSkills + ' of ' + r.totalSkills + ' skills' + (r.examDate ? ' · exam ' + esc(r.examDate) : '') + '</p>' : OS.ui.empty('Answer a few problems first: readiness comes from your attempts, never a guess.')) +
+          '<p class="dim">' + esc(A.dueReviews || 0) + ' reviews due</p></div>' +
+          '<div class="card"><h3 class="label">Memory (expected recall without review)</h3>' + OS.ui.table('tu-ret', A.retention || [], [{ key: 'days', label: 'In days' }, { key: 'retention', label: 'Recall', fmt: function (v) { return pct(v); } }], { search: false }) + '</div>' +
+          '<div class="card"><h3 class="label">Calibration' + (cal.brier != null ? ' · Brier ' + esc(TV.fmt(cal.brier)) : '') + '</h3>' + (cal.count ? OS.ui.table('tu-cal', (cal.bins || []).filter(function (b) { return b.count; }), [
+            { key: 'from', label: 'Said', fmt: function (v, b) { return pct(b.from) + '–' + pct(b.to); } }, { key: 'count', label: 'Answers' }, { key: 'confidence', label: 'Avg confidence', fmt: function (v) { return pct(v); } },
+            { key: 'accuracy', label: 'Actually right', fmt: function (v) { return pct(v); } }], { search: false }) : OS.ui.empty('No rated answers yet.')) + '</div></div>' +
+          '<div class="card" style="margin-top:14px"><h3 class="label">Mastery by skill</h3>' + OS.ui.table('tu-mastery', A.skills || [], [{ key: 'name', label: 'Skill' }, { key: 'unit', label: 'Unit' },
+            { key: 'mastery', label: 'Mastery', fmt: function (v, s) { return pct(v) + (s.mastered ? ' ✓' : ''); } }, { key: 'attempts', label: 'Attempts' }, { key: 'examWeight', label: 'Exam weight', fmt: function (v) { return pct(v); } },
+            { key: 'dueAt', label: 'Review due', fmt: function (v) { return v ? esc(TW_WHEN(v)) : ''; } }], { sort: 'mastery' }) + '</div>' +
+          '<div class="os-grid" style="margin-top:14px"><div class="card"><h3 class="label">Most common errors</h3>' + ((A.misconceptions || []).length ? OS.ui.table('tu-err', A.misconceptions, [{ key: 'code', label: 'Misconception' }, { key: 'count', label: 'Times' }], { search: false }) : OS.ui.empty('None recorded yet.')) + '</div>' +
+          '<div class="card"><h3 class="label">Recent attempts</h3>' + OS.ui.table('tu-hist', (A.history || []).slice(0, 30), [{ key: 'at', label: 'When', fmt: function (v) { return esc(TW_WHEN(v)); } },
+            { key: 'skillIds', label: 'Skill', fmt: function (v) { return esc(skillName((v || [])[0])); } }, { key: 'correct', label: 'Result', fmt: function (v) { return v ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗</span>'; } },
+            { key: 'confidence', label: 'Confidence', fmt: function (v) { return pct(v); } }, { key: 'mode', label: 'Mode' }], { search: false }) + '</div></div>';
       });
     }
     function materialView() {
-      var e = engine('tutor.topics', {});
-      if (e.missing) return missing('tutor.materialAdd', '<p>Paste notes or a chapter: the tutor splits it into passages, extracts the concepts and writes questions that cite the passage.</p>');
-      return OS.ui.view(e.st, function (topics) {
-        return '<div class="os-grid"><div class="card">' + OS.ui.form('tu-mat', [{ name: 'title', label: 'Title', required: true }, { name: 'text', label: 'Text (paste)', type: 'textarea', required: true }], 'Add material', 'TU.addMaterial()') + '</div>' +
-          '<div class="card"><h3 class="label">Topics</h3>' + (topics.length ? topics.map(function (t) { return '<div>' + esc(t.title) + '</div>'; }).join('') : OS.ui.empty('No topics yet.')) +
-          '<div class="os-form" style="margin-top:10px"><label>New topic (the AI builds a concept map)<input id="os-f-tu-topic"></label><button class="os-btn" onclick="TU.topic(this)">Create topic</button></div></div></div>';
-      });
+      var sel = OS.state.tuMat, gen = OS.state.tuGen;
+      return '<div class="os-grid"><div class="card"><h3 class="label">Add material</h3><div class="os-form">' +
+        '<label>File (.txt, .md, .csv; paste PDF text below)<input type="file" id="os-f-tu-file" accept=".txt,.md,.markdown,.csv,text/plain,text/markdown,text/csv" onchange="TU.readFile(this)"></label>' +
+        '<label>Title<input id="os-f-tu-mtitle"></label><label>Format<select id="os-f-tu-mfmt"><option value="text">text</option><option value="markdown">markdown</option><option value="csv">csv</option></select></label>' +
+        '<label>Text<textarea id="os-f-tu-mtext" rows="8"></textarea></label><div class="os-row"><button class="os-btn primary" onclick="TU.addMaterial(this)">Add and split into passages</button></div></div></div>' +
+        '<div class="card"><h3 class="label">Stored material</h3>' + view('tutor.materials', { topicId: topic() }, function (list) {
+          return list.length ? list.map(function (m) { return '<div class="os-row" style="justify-content:space-between"><span>' + esc(m.title) + ' <span class="dim">(' + esc(m.chunkCount || '') + ' passages)</span></span><button class="os-btn" onclick="OS.state.tuMat=\'' + esc(m.id) + '\';OS.rerender()">Passages</button></div>'; }).join('') +
+            '<div class="os-form" style="margin-top:10px"><label>Make practice questions from it (AI; every item is checked against the passage and discarded if unverifiable)<input id="os-f-tu-genreq" placeholder="e.g. 5 questions on when to use t vs z"></label>' +
+            '<button class="os-btn" onclick="TU.generate(this)">Generate questions</button></div>' +
+            (gen ? gen.setup ? '<p>' + esc(gen.setup) + '</p>' : gen.error ? '<div class="os-err">' + esc(gen.error) + '</div>' : '<p>' + gen.items.length + ' questions added, ' + gen.discarded + ' discarded by validation.</p>' : '')
+            : OS.ui.empty('Nothing stored yet.');
+        }) + (sel ? view('tutor.material', { id: sel }, function (m) {
+          return '<h3 class="label" style="margin-top:12px">' + esc(m.title) + '</h3>' + (m.chunks || []).map(function (c) { return '<div class="tu-hint"><span class="dim">' + esc(c.id) + '</span><br>' + esc(c.text) + '</div>'; }).join('');
+        }) : '') + '</div></div>';
     }
     function homeView() {
-      var e = engine('tutor.home', {});
-      var links = '<div class="os-grid"><a class="card" href="#/os/tutor/practice"><h3 class="label">Practice</h3><p>Adaptive problems with hints, step checking and worked solutions.</p></a>' +
-        '<a class="card" href="#/os/tutor/exam"><h3 class="label">Exam simulator</h3><p>Timed, mixed, exam-weighted, graded with item analysis.</p></a>' +
-        '<a class="card" href="#/os/tutor/lab"><h3 class="label">Graph lab</h3><p>Move μ, σ, n, df, α and watch probabilities, intervals, tests and power change.</p></a>' +
-        '<a class="card" href="#/os/tutor/formulas"><h3 class="label">Formula sheet</h3><p>Every STA301 formula on one page, with when to use it.</p></a></div>';
-      if (e.missing) return missing('tutor.home', '<p>Until then: ' + (TSok() ? 'practice, learn and the exam simulator run on this page with exact STA301 generators; ' : '') + 'the graph lab, z/t/χ²/F tables and the formula sheet work now.</p>') + links;
-      return OS.ui.view(e.st, function (h) {
-        var r = h.readiness;
-        return '<div class="os-grid">' + (h.exam ? '<div class="card"><h3 class="label">Next exam</h3><b>' + esc(h.exam.title) + '</b><p class="dim">' + esc(TW_WHEN(h.exam.at)) + ' · in ' + Math.max(0, Math.ceil((h.exam.at - Date.now()) / 86400000)) + ' days</p></div>' : '') +
-          '<div class="card"><h3 class="label">Readiness</h3>' + (r ? '<p style="font-size:26px;font-weight:600">' + Math.round(r.p * 100) + '%</p><p class="dim">' + Math.round(r.lo * 100) + '–' + Math.round(r.hi * 100) + '% · ' + esc(r.basis || '') + '</p>' : OS.ui.empty('Answer a few problems first.')) + '</div>' +
-          '<div class="card"><h3 class="label">Due for review</h3><p style="font-size:26px;font-weight:600">' + esc(h.dueCount || 0) + '</p><a class="os-btn" href="#/os/tutor/review">Review now</a></div></div>' + links;
+      return view('tutor.catalog', {}, function (cat) {
+        var tid = topic(), t = cat.topics.filter(function (x) { return x.id === tid; })[0] || cat.topics[0] || {};
+        var pick = '<div class="os-row" style="margin-bottom:12px"><label class="os-form" style="display:flex;gap:6px;align-items:center">Topic <select id="os-f-tu-topic" onchange="OS.state.tuTopic=this.value;OS.invalidate(\'tutor.\');OS.rerender()">' +
+          cat.topics.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === tid ? ' selected' : '') + '>' + esc(x.title) + '</option>'; }).join('') + '</select></label>' +
+          (cat.aiConfigured ? OS.ui.badge('AI on', 'ok') : OS.ui.badge('AI off: generators and practice still work', 'warn')) + '</div>';
+        var mins = OS.state.tuMinutes || 30;
+        return pick + view('tutor.summary', { topicId: tid }, function (s) {
+          var r = s.readiness || {}, days = s.examDate ? Math.ceil((Date.parse(s.examDate + 'T00:00:00') - Date.now()) / 86400000) : null;
+          return '<div class="os-grid"><div class="card"><h3 class="label">Exam</h3>' + (s.examDate ? '<b>' + esc(s.examDate) + '</b><p class="dim">' + (days > 0 ? 'in ' + days + ' days' : days === 0 ? 'today' : 'past') + '</p>' : OS.ui.empty('No exam date set.')) +
+              '<div class="os-row"><input type="date" id="os-f-tu-exdate" aria-label="Exam date" value="' + esc(s.examDate || '') + '" style="max-width:170px"><button class="os-btn" onclick="TU.setExam(this)">Set exam date</button></div></div>' +
+            '<div class="card"><h3 class="label">Readiness</h3>' + (r.mean != null ? '<p style="font-size:26px;font-weight:600">' + pct(r.mean) + '</p><p class="dim">' + pct(r.lower) + '–' + pct(r.upper) + ' · ' + r.observedSkills + ' of ' + r.totalSkills + ' skills seen</p>' :
+              OS.ui.empty('Take the placement test or practice a few problems first.')) + '<button class="os-btn" onclick="location.hash=\'/os/tutor/practice\';TU.start(\'diagnostic\')">Placement test</button></div>' +
+            '<div class="card"><h3 class="label">Due for review</h3><p style="font-size:26px;font-weight:600">' + esc(s.dueReviews || 0) + '</p><a class="os-btn" href="#/os/tutor/review">Review now</a></div></div>' +
+            '<div class="card" style="margin-top:14px"><div class="os-row" style="justify-content:space-between"><h3 class="label" style="margin:0">Best use of the next ' + mins + ' minutes</h3><span class="os-row">' +
+              [15, 30, 60].map(function (m) { return '<button class="os-btn' + (m === mins ? ' primary' : '') + '" onclick="OS.state.tuMinutes=' + m + ';OS.rerender()">' + m + ' min</button>'; }).join('') + '</span></div>' +
+            view('tutor.plan', { topicId: tid, minutes: mins }, function (p) {
+              return '<p class="dim" style="font-size:12px">Ranked by mastery gap × exam weight × forgetting risk per minute' + (p.cram ? '; exam is close, so intervals are compressed (cram mode)' : '') + '.</p>' +
+                OS.ui.table('tu-plan', (p.items || []).map(function (x, i) { return { n: i + 1, skill: skillName(x.skillId), id: x.skillId, diff: x.difficulty, ps: x.predictedSuccess, min: x.expectedMinutes, gain: x.gainPerMinute }; }), [
+                  { key: 'n', label: '#' }, { key: 'skill', label: 'Skill' }, { key: 'diff', label: 'Difficulty' }, { key: 'ps', label: 'Predicted success', fmt: function (v) { return pct(v); } },
+                  { key: 'min', label: 'Minutes', fmt: function (v) { return esc(TV.fmt(v)); } }], { search: false, onRow: function (r) { return "TU.setSkill('" + r.id + "');location.hash='/os/tutor/practice';TU.start('practice')"; } }) +
+                '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.setSkill(\'\');location.hash=\'/os/tutor/practice\';TU.start(\'practice\')">Start this session</button></div>';
+            }) + '</div>';
+        });
       });
     }
     function formulasView() {
@@ -5322,132 +5361,134 @@ var TS = (function () {
     // ---------- actions ----------
     var TU = window.TU = {
       setSkill: function (v) { OS.state.tuSkill = v; },
-      setDiff: function (v) { OS.state.tuDiff = +v; },
-      // the engine picks the next item (adaptive, scheduled); without it, a local generator item
-      start: function (mode) { OS.state.tuS = { mode: mode, session: (OS.state.tuS && OS.state.tuS.session) || { n: 0, correct: 0 } }; TU.next(); },
-      startWith: function (mode) { OS.state.tuS = { mode: mode, session: { n: 0, correct: 0 } }; TU.next(); },
+      start: function (mode) { OS.state.tuS = { mode: mode, session: (OS.state.tuS && OS.state.tuS.mode === mode && OS.state.tuS.session) || { n: 0, correct: 0 } }; TU.next(); },
       next: function () {
         var S = OS.state.tuS || { mode: 'practice', session: { n: 0, correct: 0 } }, mode = S.mode;
-        OS.state.tuS = { mode: mode, session: S.session, loading: true };
-        OS.call('tutor.next', { mode: mode === 'learn' ? 'practice' : mode, skillId: OS.state.tuSkill || undefined }).then(function (r) {
-          OS.state.tuS = { mode: mode, session: S.session, item: r.item, reason: r.reason, predictedSuccess: r.predictedSuccess, phase: 'answer', hints: [], started: Date.now(), engine: true };
+        OS.state.tuS = { mode: mode, session: S.session, loading: true }; paint();
+        OS.call('tutor.next', { topicId: topic(), mode: mode, skillId: OS.state.tuSkill || undefined }).then(function (r) {
+          if (!r || !r.item) { OS.state.tuS = { mode: mode, session: S.session, info: mode === 'diagnostic' ? 'Placement done: the tutor now knows where to start. Go to Practice.' : 'Nothing to do in this mode right now.' }; return paint(); }
+          var sk = (OS.state['tutor.skills' + JSON.stringify({ topicId: topic() })] || {}).data || [], k = sk.filter(function (x) { return x.id === r.skillId; })[0];
+          OS.state.tuS = { mode: mode, session: S.session, item: r.item, skillId: r.skillId, phase0: r.phase, phase: 'answer', hints: [], started: Date.now(), masteryBefore: k ? k.mastery : null,
+            info: r.diagnosticDone ? 'Placement test finished.' : '' };
           paint();
-        }).catch(function (e) {
-          if (ENGINE_MISSING.test(String(e && e.message || e)) && TSok()) {
-            var diff = mode === 'learn' ? 2 : OS.state.tuDiff || 2;
-            OS.state.tuS = { mode: mode, session: S.session, item: localItem(OS.state.tuSkill || (mode === 'learn' && OS.state.tuLesson && OS.state.tuLesson.skill), diff), phase: 'answer', hints: [], started: Date.now(), engine: false };
-          } else OS.state.tuS = { mode: mode, session: S.session, error: String(e && e.message || e) };
-          paint();
-        });
+        }).catch(function (e) { OS.state.tuS = { mode: mode, session: S.session, error: String(e && e.message || e) }; paint(); });
       },
+      keep: function () { var S = OS.state.tuS; S.response = readResp('os-f-tu-ans', S.item.responseType); S.conf = readConf(); },
       hint: function () {
         var S = OS.state.tuS, lvl = (S.hints || []).length + 1;
-        S.response = readResponse(S.item); S.conf = readConf();
-        if (S.engine) return OS.call('tutor.hint', { itemId: itemId(S.item), level: lvl }).then(function (h) { S.hints.push(h.text); paint(); }).catch(function (e) { S.hints.push('Hint unavailable: ' + (e.message || e)); paint(); });
-        S.hints.push(localHint(S.item, lvl)); paint();
+        TU.keep();
+        OS.call('tutor.hint', { itemId: S.item.id, level: lvl }).then(function (h) { S.hints.push(h.text); paint(); }).catch(function (e) { S.hints.push('Hint unavailable: ' + (e.message || e)); paint(); });
       },
-      toggleSteps: function () { var S = OS.state.tuS; S.response = readResponse(S.item); S.conf = readConf(); S.stepMode = !S.stepMode; paint(); },
+      toggleSteps: function () { var S = OS.state.tuS; TU.keep(); S.stepMode = !S.stepMode; paint(); },
       checkStep: function (i) {
-        var S = OS.state.tuS, st = S.item.steps[i], el = document.getElementById('os-f-tu-step-' + i), v = el ? el.value.trim() : '';
-        var r = check({ answer: st.answer, misconceptions: [] }, v);
-        S.stepResults = S.stepResults || {}; S.stepResults[i] = { value: v, ok: r.correct, msg: r.correct ? '' : 'try again' + (st.explanation ? ': ' + st.explanation : '') };
-        S.response = readResponse(S.item); S.conf = readConf(); paint();
-      },
-      checkFade: function () {
-        var L = OS.state.tuLesson, st = L.faded.steps[L.faded.steps.length - 1], el = document.getElementById('os-f-tu-fade'), v = el ? el.value.trim() : '';
-        var r = check({ answer: st.answer, misconceptions: [] }, v);
-        L.fadeResult = { value: v, ok: r.correct, msg: r.correct ? '' : 'not yet' + (st.explanation ? ': ' + st.explanation : '') };
-        paint();
+        var S = OS.state.tuS, st = S.item.steps[i], v = readResp('os-f-tu-step-' + i, st.responseType), conf = readConf();
+        if (v === '' || (typeof v === 'number' && !isFinite(v))) return alert('Enter a value for this step.');
+        if (conf == null) return alert('Pick how sure you are first.');
+        TU.keep();
+        OS.call('tutor.attempt', { itemId: S.item.id, response: v, confidence: conf, stepIndex: i, mode: S.mode, elapsedMs: Date.now() - S.started }).then(function (r) {
+          S.stepResults = S.stepResults || {}; S.stepResults[i] = { value: v, correct: r.correct, feedback: r.feedback }; paint();
+        }).catch(function (e) { alert(e.message || e); });
       },
       submit: function () {
-        var S = OS.state.tuS, resp = readResponse(S.item), conf = readConf();
+        var S = OS.state.tuS, resp = readResp('os-f-tu-ans', S.item.responseType), conf = readConf();
         S.response = resp; S.conf = conf;
-        if (!resp) { alert('Enter an answer first.'); return; }
-        if (!conf) { alert('Pick how sure you are first.'); return; }
-        var ms = Date.now() - (S.started || Date.now()), done = function (R) {
-          S.result = R; S.phase = 'feedback'; S.session.n++; if (R.correct) S.session.correct++; paint();
-        };
-        if (S.engine) return OS.call('tutor.attempt', { itemId: itemId(S.item), response: resp, confidence: conf, ms: ms, hintsUsed: (S.hints || []).length,
-          stepResponses: S.stepResults ? Object.keys(S.stepResults).map(function (k) { return { step: +k, value: S.stepResults[k].value, correct: S.stepResults[k].ok }; }) : undefined })
-          .then(function (R) { S.attemptId = R.attemptId; done(R); }).catch(function (e) { done(Object.assign(check(S.item, resp), { feedback: 'Checked here; the engine did not save it: ' + (e.message || e) })); });
-        done(check(S.item, resp));
+        if (resp === '' || (typeof resp === 'number' && !isFinite(resp))) return alert('Enter an answer first.');
+        if (conf == null) return alert('Pick how sure you are first.');
+        OS.call('tutor.attempt', { itemId: S.item.id, response: resp, confidence: conf, elapsedMs: Date.now() - S.started, mode: S.mode, requestId: S.item.id + ':' + S.started }).then(function (R) {
+          S.result = R; S.phase = 'feedback'; S.session.n++; if (R.correct) S.session.correct++;
+          OS.invalidate('tutor.skills'); OS.invalidate('tutor.summary'); OS.invalidate('tutor.analytics'); OS.invalidate('tutor.plan');
+          paint();
+        }).catch(function (e) { alert(e.message || e); });
       },
       // exam
       examStart: function (btn) {
         var n = +document.getElementById('os-f-tu-exn').value, m = +document.getElementById('os-f-tu-exm').value;
+        OS.state.tuExamErr = '';
         OS.act(btn, function () {
-          return OS.call('tutor.examStart', { count: n, minutes: m }).then(function (r) { TU.examInit(r.items, r.endsAt, r.examId); }).catch(function (e) {
-            if (!ENGINE_MISSING.test(String(e && e.message || e)) || !TSok()) throw e;
-            var items = [];
-            for (var i = 0; i < n; i++) items.push(localItem(pickSkill(), 2 + Math.floor(Math.random() * 3)));
-            TU.examInit(items, Date.now() + m * 60000, null);
-          });
+          return OS.call('tutor.startExam', { topicId: topic(), count: n, minutes: m }).then(function (r) {
+            var X = OS.state.tuExam = { id: r.id, items: r.items, deadline: r.deadline, i: 0, responses: {}, confs: {}, saved: {}, shownAt: Date.now() };
+            (r.responses ? Object.keys(r.responses) : []).forEach(function (k) { var v = r.responses[k]; X.saved[k] = true; X.responses[k] = v && v.response != null ? v.response : v; if (v && v.confidence != null) X.confs[k] = v.confidence; });
+            if (r.status && r.status !== 'active' && r.analysis) X.result = r;
+            TU.tick();
+          }).catch(function (e) { OS.state.tuExamErr = String(e.message || e); });
         });
       },
-      examInit: function (items, endsAt, examId) {
-        OS.state.tuExam = { items: items, i: 0, responses: [], confs: [], times: [], endsAt: endsAt, examId: examId, shownAt: Date.now() };
+      tick: function () {
         clearInterval(TU.timer);
         TU.timer = setInterval(function () {
           var X = OS.state.tuExam, el = document.getElementById('tu-timer');
-          if (!X || X.graded) { clearInterval(TU.timer); return; }
-          var left = Math.max(0, X.endsAt - Date.now());
+          if (!X || X.result) { clearInterval(TU.timer); return; }
+          var left = Math.max(0, X.deadline - Date.now());
           if (el) el.textContent = Math.floor(left / 60000) + ':' + ('0' + Math.floor(left / 1000) % 60).slice(-2) + ' left';
-          if (!left) TU.examGrade();
+          if (!left) TU.examFinish(null);
         }, 1000);
-        paint();
       },
-      examSave: function () {
-        var X = OS.state.tuExam, q = X.items[X.i];
-        X.responses[X.i] = readResponse(q); X.confs[X.i] = readConf(); X.times[X.i] = (X.times[X.i] || 0) + Date.now() - X.shownAt; X.shownAt = Date.now();
+      examSave: function (dir) {
+        var X = OS.state.tuExam, q = X.items[X.i], v = readResp('os-f-tu-ans', q.responseType), conf = readConf(), move = function () { X.i = Math.max(0, Math.min(X.items.length - 1, X.i + dir)); X.shownAt = Date.now(); paint(); };
+        X.err = '';
+        if (v === '' || v == null || (typeof v === 'number' && !isFinite(v))) return move(); // leaving a question blank is allowed
+        if (conf == null) { X.err = 'Pick how sure you are, or leave the answer blank.'; return paint(); }
+        X.responses[q.id] = v; X.confs[q.id] = conf;
+        OS.call('tutor.answerExam', { id: X.id, itemId: q.id, response: v, confidence: conf, elapsedMs: Date.now() - X.shownAt }).then(function () { X.saved[q.id] = true; move(); })
+          .catch(function (e) { X.err = String(e.message || e); paint(); });
       },
-      examAnswer: function () { var X = OS.state.tuExam; TU.examSave(); if (X.i < X.items.length - 1) X.i++; paint(); },
-      examGo: function (d) { var X = OS.state.tuExam; TU.examSave(); X.i = Math.max(0, Math.min(X.items.length - 1, X.i + d)); paint(); },
-      examGrade: function () {
+      examFinish: function (btn) {
         var X = OS.state.tuExam;
-        if (!X || X.graded) return;
-        if (document.getElementById('tu-timer')) TU.examSave();
+        if (!X || X.result) return;
         clearInterval(TU.timer);
-        var local = function () {
-          X.results = X.items.map(function (q, i) { var r = check(q, X.responses[i] || ''); r.response = X.responses[i] || ''; r.conf = X.confs[i] || 0; return r; });
-          X.graded = true; paint();
-        };
-        if (!X.examId) return local();
-        OS.call('tutor.examSubmit', { examId: X.examId, responses: X.items.map(function (q, i) { return { itemId: itemId(q), response: X.responses[i] || '', confidence: X.confs[i] || 0, ms: X.times[i] || 0 }; }) })
-          .then(function (r) { X.results = (r.items || []).map(function (x, i) { return { correct: x.correct, misconception: x.misconception, response: X.responses[i] || '', conf: X.confs[i] || 0 }; }); X.graded = true; paint(); })
-          .catch(local);
+        OS.call('tutor.finishExam', { id: X.id }).then(function (r) { X.result = r; OS.invalidate('tutor.'); paint(); }).catch(function (e) { X.err = String(e.message || e); paint(); });
       },
-      ask: function (btn) {
+      ask: function () {
         var q = document.getElementById('os-f-tu-q').value.trim();
         if (!q) return;
         OS.state.tuAskQ = q; OS.state.tuAsk = { loading: true }; paint();
-        OS.call('tutor.ask', { question: q }).then(function (r) { OS.state.tuAsk = r; paint(); }).catch(function (e) { OS.state.tuAsk = { error: String(e.message || e) }; paint(); });
+        OS.call('tutor.ask', { topicId: topic(), question: q }).then(function (r) { OS.state.tuAsk = r; paint(); }).catch(function (e) { OS.state.tuAsk = { error: String(e.message || e) }; paint(); });
       },
       explain: function (btn) {
-        var s = document.getElementById('os-f-tu-exs').value, t = document.getElementById('os-f-tu-ext').value.trim();
-        if (!t) return;
-        OS.act(btn, function () { return OS.call('tutor.explainBack', { skillId: s, text: t }).then(function (r) { OS.state.tuExplain = r; }); });
+        var s = document.getElementById('os-f-tu-exs').value, t = document.getElementById('os-f-tu-ext').value.trim(), conf = readConf();
+        if (!t) return alert('Write your explanation first.');
+        if (conf == null) return alert('Pick how sure you are first.');
+        OS.state.tuExplainSkill = s;
+        OS.act(btn, function () { return OS.call('tutor.explain', { topicId: topic(), skillId: s, response: t, confidence: conf }).then(function (r) { OS.state.tuExplain = r; }); });
       },
-      addMaterial: function () {
-        var v = OS.ui.read('tu-mat'), f = document.getElementById('tu-mat');
-        OS.act(f.querySelector('button[type=submit]'), function () { return OS.call('tutor.materialAdd', v).then(function () { OS.invalidate('tutor.'); }); });
+      readFile: function (input) {
+        var f = input.files && input.files[0];
+        if (!f) return;
+        if (f.size > 2e6) return alert('That file is over 2 MB; paste the part you need instead.');
+        var rd = new FileReader();
+        rd.onload = function () {
+          document.getElementById('os-f-tu-mtext').value = String(rd.result);
+          var t = document.getElementById('os-f-tu-mtitle'); if (!t.value) t.value = f.name.replace(/\.[^.]+$/, '');
+          document.getElementById('os-f-tu-mfmt').value = /\.csv$/i.test(f.name) ? 'csv' : /\.(md|markdown)$/i.test(f.name) ? 'markdown' : 'text';
+        };
+        rd.readAsText(f);
       },
-      topic: function (btn) {
-        var t = document.getElementById('os-f-tu-topic').value.trim();
-        if (!t) return;
-        OS.act(btn, function () { return OS.call('tutor.topicCreate', { title: t }).then(function (r) { if (r && r.setup) alert(r.setup); OS.invalidate('tutor.'); }); });
+      addMaterial: function (btn) {
+        var a = { topicId: topic(), title: document.getElementById('os-f-tu-mtitle').value.trim(), format: document.getElementById('os-f-tu-mfmt').value, text: document.getElementById('os-f-tu-mtext').value };
+        if (!a.title || !a.text.trim()) return alert('Add a title and some text.');
+        OS.act(btn, function () { return OS.call('tutor.ingestMaterial', a).then(function (m) { OS.state.tuMat = m.id; OS.invalidate('tutor.materials'); }); });
+      },
+      generate: function (btn) {
+        var req = document.getElementById('os-f-tu-genreq').value.trim(), ids = OS.state.tuMat ? [OS.state.tuMat] : undefined;
+        OS.act(btn, function () { return OS.call('tutor.generate', { topicId: topic(), request: req || undefined, materialIds: ids, count: 5 }).then(function (r) { OS.state.tuGen = r; }); });
+      },
+      setExam: function (btn) {
+        var d = document.getElementById('os-f-tu-exdate').value;
+        if (!d) return;
+        OS.act(btn, function () { return OS.call('tutor.setExam', { topicId: topic(), examDate: d }).then(function () { OS.invalidate('tutor.'); }); });
       }
     };
 
     OS.register({ id: 'tutor', name: 'Tutor', order: 7, render: function (sub) {
-      var body = sub === 'practice' ? practiceView('practice') : sub === 'review' ? practiceView('review') : sub === 'learn' ? learnView() : sub === 'exam' ? examView()
-        : sub === 'ask' ? askView() : sub === 'explain' ? explainView() : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView()
-        : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
-      if (OS.state.tuS && OS.state.tuS.loading && /practice|review/.test(sub)) body = OS.ui.skeleton(4);
+      var body = sub === 'practice' ? practiceView(OS.state.tuS && OS.state.tuS.mode === 'diagnostic' ? 'diagnostic' : OS.state.tuS && OS.state.tuS.mode === 'learn' ? 'learn' : 'practice')
+        : sub === 'review' ? practiceView('review') : sub === 'learn' ? learnView() : sub === 'exam' ? examView() : sub === 'ask' ? askView() : sub === 'explain' ? explainView()
+        : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView() : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
       return tabs(sub) + body;
     } });
     [['tutor.practice', 'Tutor: practice problems', 'practice', 'quiz me stats practice problems'], ['tutor.exam', 'Tutor: exam simulator', 'exam', 'exam test final sta301 timed'],
       ['tutor.lab', 'Tutor: graph lab', 'lab', 'graph normal t chi square clt confidence interval power regression'], ['tutor.formulas', 'Tutor: formula sheet', 'formulas', 'formulas cheat sheet sta301'],
-      ['tutor.learn', 'Tutor: learn a skill', 'learn', 'teach me lesson worked example'], ['tutor.ask', 'Tutor: ask a question', 'ask', 'explain why tutor chat']
+      ['tutor.learn', 'Tutor: learn a skill', 'learn', 'teach me lesson worked example'], ['tutor.ask', 'Tutor: ask a question', 'ask', 'explain why tutor chat'],
+      ['tutor.review', 'Tutor: spaced review', 'review', 'review due flashcards spaced repetition'], ['tutor.analytics', 'Tutor: progress and readiness', 'analytics', 'mastery readiness calibration progress']
     ].forEach(function (c) { OS.command({ id: c[0], title: c[1], group: 'Navigation', keywords: c[3], level: 'read', run: function () { location.hash = '/os/tutor/' + c[2]; } }); });
     OS.command({ id: 'tutor.ztable', title: 'Tutor: z / t / χ² / F tables', group: 'Navigation', keywords: 'z table t table critical value lookup', level: 'read',
       run: function () { TVL.cur = 'tables'; location.hash = '/os/tutor/lab'; } });
@@ -5467,6 +5508,7 @@ var TS = (function () {
   .ov-edit-row { display: grid; grid-template-columns: 1fr auto auto auto auto; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
   .ov-edit-row input[type=number] { width: 64px; }
   .ov-edit-row { grid-template-columns: 1fr auto auto auto auto auto; }
+  @media (max-width: 640px) { .ov-edit-row { grid-template-columns: 1fr auto auto; } .ov-edit-row > :first-child { grid-column: 1 / -1; } .ov-chip { min-height: 40px; } }
   /* Home page strip: one glassy row of what needs attention */
   .ov-strip { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 18px; }
   .ov-chip { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); font-size: 13px; max-width: 100%; }
@@ -5565,12 +5607,12 @@ var TS = (function () {
 
 <style>
   /* Universal command bar (Module 6, claude1 2026-12-07): Ctrl+K / Cmd+K or the floating search button, on every page */
-  .cmdk-fab { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 6; width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--line); background: rgba(16, 22, 32, .72); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); display: grid; place-items: center; cursor: pointer; }
+  .cmdk-fab { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 6; width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--line); background: var(--os-glass, rgba(16, 22, 32, .72)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); display: grid; place-items: center; cursor: pointer; }
   .cmdk-fab:focus-visible, .cmdk-it:focus-visible, .cmdk-mode:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
   .cmdk-fab svg, .cmdk-in svg { width: 20px; height: 20px; }
   @media (max-width: 720px) { .cmdk-fab { right: 12px; bottom: calc(88px + env(safe-area-inset-bottom)); } }
   .cmdk-bg { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, .5); backdrop-filter: blur(4px); display: grid; place-items: start center; padding: 9vh 12px; }
-  .cmdk { width: min(700px, 100%); max-height: 78vh; display: flex; flex-direction: column; overflow: hidden; background: rgba(18, 24, 35, .97); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 70px rgba(0, 0, 0, .55); }
+  .cmdk { width: min(700px, 100%); max-height: 78vh; display: flex; flex-direction: column; overflow: hidden; background: var(--os-panel, rgba(18, 24, 35, .97)); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 24px 70px rgba(0, 0, 0, .55); }
   .cmdk-in { display: flex; gap: 10px; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--line); color: var(--muted); }
   .cmdk-in input { flex: 1; min-width: 0; margin: 0; background: transparent; border: 0; outline: 0; color: var(--text); font: 500 16px inherit; }
   .cmdk-mode { font: 600 11px var(--mono); padding: 4px 9px; border-radius: 8px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; white-space: nowrap; }
@@ -5578,7 +5620,12 @@ var TS = (function () {
   .cmdk-list { overflow-y: auto; padding: 6px; }
   .cmdk-grp { font: 600 11px var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--muted); padding: 10px 10px 4px; }
   .cmdk-it { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
-  .cmdk-it.on { background: #ffffff12; }
+  .cmdk-it.on { background: var(--os-hover, #ffffff12); }
+  @media (max-width: 640px) { .cmdk-bg { padding: 4vh 8px; } .cmdk { max-height: 88vh; } .cmdk-it { min-height: 40px; align-items: center; } }
+  /* Light theme tokens for the OS components: active only when the page opts in with <html data-theme="light"> (the shared --bg/--card/--text
+     tokens live in Index.html); the dark values above stay the defaults so nothing changes until then */
+  :root[data-theme="light"] { --os-glass: rgba(255, 255, 255, .78); --os-panel: rgba(255, 255, 255, .98); --os-hover: rgba(15, 23, 42, .07);
+    --os-ink-faint: rgba(15, 23, 42, .18); --os-ink-strong: rgba(15, 23, 42, .6); --os-ink-axis: rgba(15, 23, 42, .28); --os-node-edge: rgba(255, 255, 255, .9); }
   .cmdk-it .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cmdk-it .p { display: block; color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cmdk-it .k { flex: none; font: 600 10px var(--mono); color: var(--dim); }
@@ -5680,7 +5727,7 @@ var TS = (function () {
       if (CMDK.open) return;
       CMDK.open = true; CMDK.back = document.activeElement; CMDK.sel = 0;
       document.body.insertAdjacentHTML('beforeend', '<div class="cmdk-bg" id="cmdk" onclick="if(event.target===this)CMDK.hide()"><div class="cmdk" role="dialog" aria-modal="true" aria-label="Command bar">' +
-        '<div class="cmdk-in">' + CMDK.SEARCH_ICON + '<input id="cmdk-q" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list" placeholder="Search or jump to…" oninput="CMDK.input(this.value)" onkeydown="CMDK.key(event)">' +
+        '<div class="cmdk-in">' + CMDK.SEARCH_ICON + '<input id="cmdk-q" aria-label="Search or run a command" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="cmdk-list" aria-autocomplete="list" placeholder="Search or jump to…" oninput="CMDK.input(this.value)" onkeydown="CMDK.key(event)">' +
         '<button class="cmdk-mode" id="cmdk-mode" onclick="CMDK.setMode(CMDK.mode===\'ai\'?\'find\':\'ai\')" title="Tab switches mode">AI</button></div>' +
         '<div class="cmdk-list" id="cmdk-list" role="listbox"></div>' +
         '<div class="cmdk-foot"><span><b>↑↓</b> move</span><span><b>Enter</b> run</span><span><b>Tab</b> AI mode</span><span><b>Esc</b> close</span><span>Writes always ask first</span></div></div></div>');
@@ -5756,11 +5803,13 @@ var TS = (function () {
       CMDK.items.forEach(function (it, i) {
         if (it.group !== last) { html += '<div class="cmdk-grp">' + esc(it.group) + '</div>'; last = it.group; }
         var lv = it.level && it.level !== 'read' ? ' · ' + it.level : '';
-        html += '<div class="cmdk-it' + (i === CMDK.sel ? ' on' : '') + '" role="option" aria-selected="' + (i === CMDK.sel) + '"' + (it.disabled ? ' aria-disabled="true"' : '') +
+        html += '<div class="cmdk-it' + (i === CMDK.sel ? ' on' : '') + '" id="cmdk-opt-' + i + '" role="option" aria-selected="' + (i === CMDK.sel) + '"' + (it.disabled ? ' aria-disabled="true"' : '') +
           ' onmousemove="if(CMDK.sel!==' + i + '){CMDK.sel=' + i + ';CMDK.paint()}" onclick="CMDK.run(' + i + ')"><span style="min-width:0"><span class="t">' + esc(it.title) + '</span>' +
           (it.preview ? '<span class="p">' + esc(it.preview) + '</span>' : '') + '</span><span class="k">' + esc(it.href ? 'open' : it.run ? 'run' + lv : '') + '</span></div>';
       });
       list.innerHTML = html || '<div class="os-empty" style="padding:14px">No matches. Press Tab to ask AI instead.</div>';
+      var inp = document.getElementById('cmdk-q');
+      if (inp) { if (CMDK.items.length) inp.setAttribute('aria-activedescendant', 'cmdk-opt-' + CMDK.sel); else inp.removeAttribute('aria-activedescendant'); }
     },
     // ---------- AI mode: plan -> (confirm) -> execute -> verified results ----------
     plan: function () {
