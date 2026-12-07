@@ -2927,8 +2927,60 @@ var DecisionUI = (function () {
 </script>
 
 <style>
+  .tj-form { max-width: 38rem; margin-bottom: 18px; }
+  .tj-form select, .tj-form button { min-height: 44px; }
+</style>
+<script>
+var TradeJournal=(function () {
+  function decisionUrl(id) { return '#/os/decisions/journal/'+encodeURIComponent(id); }
+  function label(fill) {
+    return fill.side.toUpperCase()+' '+fill.qty+' '+(fill.contract||fill.ticker)+' at $'+fill.price;
+  }
+  function render(data) {
+    if (!data.fills.length) return OS.ui.empty('Robinhood fill receipts will appear after the next successful portfolio sync.');
+    var available=data.fills.filter(function (f) { return !f.decisionId && !f.ambiguous; });
+    var form='';
+    if (available.length && data.decisions.length) {
+      form='<form class="os-form tj-form" id="tj-link" onsubmit="event.preventDefault();TradeJournal.link(this)">'+
+        '<label>Fill<select name="fillId" required><option value="">Choose a fill</option>'+
+        available.map(function (f) { return '<option value="'+esc(f.fillId)+'">'+esc(OS.ui.when(f.at)+' · '+label(f))+'</option>'; }).join('')+
+        '</select></label><label>Decision<select name="decisionId" required><option value="">Choose a journal entry</option>'+
+        data.decisions.map(function (d) { return '<option value="'+esc(d.id)+'">'+esc([d.date,d.title,d.category].filter(Boolean).join(' · '))+'</option>'; }).join('')+
+        '</select></label><button class="os-btn primary" type="submit">Link fill</button><div class="os-err" aria-live="polite"></div></form>';
+    } else if (available.length) {
+      form='<p><a href="#/os/decisions/journal">Record a decision</a> to link it to a fill.</p>';
+    }
+    return '<p>Link a recent Robinhood fill to the decision behind the trade. Linked receipts stay in this journal after the recent history rolls over.</p>'+
+      form+'<div class="os-tbl-wrap" tabindex="0" role="region" aria-label="Robinhood fill receipts"><table class="os-tbl">'+
+      '<thead><tr><th scope="col">Received</th><th scope="col">Fill</th><th scope="col">Decision</th></tr></thead><tbody>'+
+      data.fills.map(function (fill) {
+        var decision=fill.decisionId?'<a href="'+esc(decisionUrl(fill.decisionId))+'">'+esc(fill.decisionTitle)+'</a>':
+          fill.ambiguous?'Identical receipts':'Unlinked';
+        return '<tr><td>'+esc(OS.ui.when(fill.at))+'</td><td>'+esc(label(fill))+'</td><td>'+decision+'</td></tr>';
+      }).join('')+'</tbody></table></div>';
+  }
+  function link(form) {
+    var button=form.querySelector('button'), error=form.querySelector('[aria-live]'), args=OS.ui.read(form.id);
+    button.disabled=true;
+    error.textContent='';
+    return OS.call('trades.link',args).then(function () {
+      OS.invalidate('trades.');
+      OS.rerender();
+    }).catch(function (e) {
+      button.disabled=false;
+      error.textContent=e && e.message || 'The link could not be saved.';
+    });
+  }
+  OS.register({id:'trades',name:'Trading Journal',order:71,render:function(){
+    return OS.ui.view(OS.load('trades.journal'),render);
+  }});
+  return {link:link};
+}());
+</script>
+
+<style>
   .cr-layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(260px,1fr);gap:14px}
-  .cr-section{padding:15px;border:1px solid var(--line,#30404e);border-radius:9px;margin:12px 0}
+  .cr-section{min-width:0;overflow-wrap:anywhere;padding:15px;border:1px solid var(--line,#30404e);border-radius:9px;margin:12px 0}
   .cr-section h2,.cr-section h3{margin:0 0 12px;font-size:1rem}.cr-controls{margin:10px 0}
   .cr-tree{overflow:auto;border:1px solid var(--line,#30404e);border-radius:8px}
   .cr-tree svg{display:block;width:100%;min-width:920px}
@@ -2938,8 +2990,10 @@ var DecisionUI = (function () {
   .cr-node{cursor:pointer}.cr-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
   .cr-list{padding-left:20px}.cr-list li{margin:6px 0}.cr-checks{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:8px}
   .cr-checks label{display:flex;align-items:center;gap:8px;min-height:32px}.cr-checks input[type=checkbox]{width:auto}
-  .cr-section button:focus-visible,.cr-section a:focus-visible{outline:2px solid #8fe6d7;outline-offset:2px}
-  @media(max-width:900px){.cr-layout{grid-template-columns:1fr}}
+  .cr-section :focus-visible,.cr-controls :focus-visible{outline:2px solid #8fe6d7;outline-offset:2px}
+  .cr-controls .os-btn,.cr-section .os-btn,.cr-checks label{min-height:44px}
+  .cr-controls a.os-btn,.cr-section a.os-btn{display:inline-flex;align-items:center}
+  @media(max-width:900px){.cr-layout{grid-template-columns:minmax(0,1fr)}}
 </style>
 <script>
 var CRPage = {
@@ -3083,7 +3137,7 @@ var CRPage = {
         '</title><rect width="176" height="48" rx="7"/><text x="10" y="20">' + esc(s.name.length > 25 ? s.name.slice(0,24) + '…' : s.name) +
         '</text><text class="cr-state" x="10" y="36">' + esc(label) + '</text></g>';
     });
-    return '<div class="cr-tree"><svg xmlns="http://www.w3.org/2000/svg" aria-label="Quant skill prerequisites" viewBox="0 0 ' +
+    return '<div class="cr-tree" role="region" aria-label="Skill tree" tabindex="0"><svg xmlns="http://www.w3.org/2000/svg" aria-label="Quant skill prerequisites" viewBox="0 0 ' +
       (counts.length * 202) + ' ' + (Math.max.apply(null,counts.filter(Boolean))*66 + 14) + '">' + paths + nodes + '</svg></div>';
   },
   targetHistory: function (id) {
@@ -3152,6 +3206,7 @@ var CRPage = {
     if (!r) return '';
     return OS.ui.kv({ 'Required coverage':r.before + ' → ' + r.after + ' of ' + r.total,
       'Preferred coverage':r.preferredBefore + ' → ' + r.preferredAfter, 'Time needed':r.hours + ' h', 'Time available':r.budget + ' h' }) +
+      (r.deadline ? '<p>Study cutoff '+esc(r.deadline)+'</p>' : '') +
       '<ul class="cr-list">' + r.skills.map(function (s) { return '<li>' + esc(s.name + ' · ' + s.hours + ' h · ' + s.current + ' → ' +
         s.projected + (s.coveredByBudget ? '' : ' · beyond budget')) + '</li>'; }).join('') + '</ul><h3>Assumptions and trade-offs</h3><ul class="cr-list">' +
       r.assumptions.concat(r.advantages,r.disadvantages).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
@@ -3173,7 +3228,7 @@ var CRPage = {
       }).join('');
       return errors + result + '<p>Import up to 50 selected records as recruiting history. Applications and outreach do not change skill levels.</p>' +
         '<form id="cr-activity" class="os-form" onsubmit="event.preventDefault();CRPage.importActivity(this)">' +
-        '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th scope="col">Import</th><th scope="col">Organization</th>' +
+        '<div class="os-tbl-wrap" role="region" aria-label="Recruiting activity" tabindex="0"><table class="os-tbl"><thead><tr><th scope="col">Import</th><th scope="col">Organization</th>' +
         '<th scope="col">Activity</th><th scope="col">Dashboard status</th><th scope="col">Date (CT)</th></tr></thead><tbody>' +
         rows + '</tbody></table></div><p class="dim">Showing ' + data.rows.length + ' of ' + data.total +
         ' dated records.</p><button class="os-btn primary" type="submit">Import selected</button></form>' + history;
@@ -3189,11 +3244,12 @@ var CRPage = {
   },
   scenarioForm: function (v) {
     if (!v.targets.length) return OS.ui.empty('Add a target to model a pathway.');
-    return '<p>Model skills, study time, and an earlier cutoff. Degree plans and internship types are not modeled as separate pathways.</p><form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
+    return '<p>Compare skill coverage under different study budgets and graduation dates. Changing your major or internship type is unsupported. A graduation date caps study time. Recruiting eligibility is outside the scenario.</p><form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
       v.targets.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.company + ' · ' + t.position) + '</option>'; }).join('') +
       '</select></label><label>Hours per week<input name="hoursPerWeek" type="number" min="1" max="80" value="' +
       esc(v.settings.hoursPerWeek || 5) + '" required></label><label>Weeks available<input type="number" name="weeks" min="1" max="260" value="12" required></label>' +
-      '<label>Earlier cutoff or graduation date (optional)<input type="date" name="cutoff"></label>' + CRPage.skillOptions([]) +
+      '<label>Study cutoff (optional)<input type="date" name="cutoff"></label>' +
+      '<label>Scenario graduation date (optional)<input type="date" name="graduation"></label>' + CRPage.skillOptions([]) +
       '<label>Priority order (optional)<input name="priority" aria-describedby="cr-priority-help"></label><small id="cr-priority-help" class="dim">Enter selected skill IDs in order, separated by commas. Prerequisites still come first.</small>' +
       '<button class="os-btn primary" type="submit">Calculate coverage</button></form><div id="cr-scenario-result" aria-live="polite">' +
       CRPage.scenarioResult(CRPage.scenario) + '</div>';
@@ -3202,7 +3258,7 @@ var CRPage = {
 OS.register({ id:'career',name:'Career',order:11,render:function (tab) {
   var nav = '<nav class="os-row cr-controls" aria-label="Career views">' + [
       ['','Overview'],['pathways','Pathways'],['skills','Skill tree'],['roadmap','Roadmap'],['scenario','Scenarios'],['activity','Import activity']
-    ].map(function (r) { return '<a class="os-btn' + ((tab || '') === r[0]?' primary':'') + '" href="#/os/career' + (r[0]?'/'+r[0]:'') + '">' + r[1] + '</a>'; }).join('') + '</nav>';
+    ].map(function (r) { return '<a class="os-btn' + ((tab || '') === r[0]?' primary" aria-current="page':'') + '" href="#/os/career' + (r[0]?'/'+r[0]:'') + '">' + r[1] + '</a>'; }).join('') + '</nav>';
   if (tab === 'activity') return nav + CRPage.panel('Import recruiting activity',CRPage.activityView());
   return OS.ui.view(OS.load('career.dashboard'),function (v) {
     CRPage.view = v;
@@ -3237,11 +3293,12 @@ OS.command({id:'career.milestone',title:'Add a career milestone',group:'Actions'
 </script>
 
 <style>
-  .au-panel{margin:12px 0;padding:15px;border:1px solid var(--line,#30404e);border-radius:9px}
+  .au-panel{min-width:0;overflow-wrap:anywhere;margin:12px 0;padding:15px;border:1px solid var(--line,#30404e);border-radius:9px}
   .au-panel h2,.au-panel h3{font-size:1rem;margin:0 0 12px}
   .au-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(210px,285px);gap:12px}
   .au-tools{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:9px 0}
-  .au-tools input,.au-tools select{max-width:100%}.au-tools .os-btn,.au-panel .os-btn{min-height:36px}
+  .au-tools input,.au-tools select{max-width:100%}.au-tools .os-btn,.au-panel .os-btn{min-height:44px}
+  .au-tools a.os-btn,.au-panel a.os-btn{display:inline-flex;align-items:center}
   .au-viewport{overflow:hidden;background:#101a26;border:1px solid #46586b;border-radius:8px;position:relative}
   .au-viewport svg{display:block;width:100%;height:430px;touch-action:none;cursor:grab}
   .au-viewport svg:focus-visible,.au-node:focus-visible rect{outline:none;stroke:#9ce9d8;stroke-width:3}
@@ -3254,8 +3311,8 @@ OS.command({id:'career.milestone',title:'Add a career milestone',group:'Actions'
   .au-item{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line,#30404e)}
   .au-templates{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
   .au-panel pre{max-height:340px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
-  .au-panel :focus-visible{outline:2px solid #9ce9d8;outline-offset:2px}
-  @media(max-width:850px){.au-editor{grid-template-columns:1fr}.au-viewport svg{height:330px}}
+  .au-panel :focus-visible,.au-tools :focus-visible{outline:2px solid #9ce9d8;outline-offset:2px}
+  @media(max-width:850px){.au-editor{grid-template-columns:minmax(0,1fr)}.au-viewport svg{height:330px}}
 </style>
 <script>
 var AUPage = {
@@ -3279,7 +3336,7 @@ var AUPage = {
   nav:function (tab) {
     return '<nav class="au-tools" aria-label="Automation views">' + [['','Workflows'],['editor','Editor'],['templates','Templates'],
       ['history','Execution history'],['notifications','Notifications'],['records','Tasks and reports']].map(function (item) {
-      return '<a class="os-btn' + ((tab || '') === item[0]?' primary':'') + '" href="#/os/automation' + (item[0]?'/'+item[0]:'') + '">' + item[1] + '</a>';
+      return '<a class="os-btn' + ((tab || '') === item[0]?' primary" aria-current="page':'') + '" href="#/os/automation' + (item[0]?'/'+item[0]:'') + '">' + item[1] + '</a>';
     }).join('') + '</nav>';
   },
   start:function () {
@@ -3989,7 +4046,8 @@ var TS = (function () {
       { mean: mu, sd: sd, x: x }, z, [step('Find x − μ.', x - mu, 'Subtract the mean from the observation.'),
         step('Calculate z.', z, 'Divide the centered value by the standard deviation.')],
       [wrong(-z, 'reversed-deviation', 'Use x − μ so observations below the mean give negative z.'),
-        wrong((x - mu) / (sd * sd), 'variance-in-denominator', 'Divide by the standard deviation, not the variance.')],
+        wrong((x - mu) / (sd * sd), 'variance-in-denominator', 'Divide by the standard deviation, not the variance.'),
+        wrong(x/sd,'uncentered-score','Subtract the population mean before scaling.')],
       graph('normal', { mu: mu, sigma: sd }, [], [mark(x, 'x'), mark(mu, 'mean')]));
   }
   function normalProblem(r, d, inverse) {
@@ -4002,7 +4060,8 @@ var TS = (function () {
         [step('Find the standard normal percentile z.', normalInv(p), 'Take the inverse standard normal CDF at the stated left-tail probability.'),
           step('Convert z back to the original units.', quantile, 'Use x = μ + σz.')],
         [wrong(normalInv(p), 'left-in-z-units', 'The question asks for x in original units. Multiply z by σ and add μ.'),
-          wrong(normalInv(1 - p, mu, sd), 'opposite-tail', 'The probability supplied is already the left tail.')],
+          wrong(normalInv(1 - p, mu, sd), 'opposite-tail', 'The probability supplied is already the left tail.'),
+        wrong(mu+normalInv(p),'unscaled-quantile','Multiply the standard normal quantile by the SD before adding the mean.')],
         graph('normal', { mu: mu, sigma: sd }, [[null, quantile]], [mark(quantile, 'percentile')]), ['z-score']);
     }
     var b = a + sd * r(5, 11) / 10;
@@ -4017,7 +4076,8 @@ var TS = (function () {
       mode === 'between' ? 'Subtract the lower endpoint’s left-tail area from the upper endpoint’s left-tail area.' : 'Read the standard normal CDF at z.'));
     return item(stem, { mu: mu, sigma: sd, lower: a, upper: mode === 'between' ? b : null, mode: mode }, answer, work,
       [wrong(1 - answer, 'opposite-tail', 'Shade only the area requested in the probability statement.'),
-        wrong(mode === 'between' ? upper : lower, 'used-one-endpoint', 'Use the requested interval and account for both boundaries when relevant.')],
+        wrong(mode === 'between' ? upper : lower, 'used-one-endpoint', 'Use the requested interval and account for both boundaries when relevant.'),
+        wrong(z,'standard-score-not-area','A z-score locates a boundary. Use the normal CDF for a probability.')],
       graph('normal', { mu: mu, sigma: sd }, mode === 'between' ? [[a, b]] : mode === 'above' ? [[a, null]] : [[null, a]],
         mode === 'between' ? [mark(a, 'lower'), mark(b, 'upper')] : [mark(a, 'cutoff')]), ['z-score']);
   }
@@ -4037,14 +4097,16 @@ var TS = (function () {
       work = [step('How many failures occur?', n - k, 'For k successes in n trials, the other n − k trials are failures.'),
         step('Find the binomial probability mass.', answer, 'Multiply C(n,k) by p^k and (1 − p)^(n − k).')];
       misses = [wrong(Math.pow(p,k) * Math.pow(1-p,n-k), 'missing-combination', 'Multiply by the number of ways to place the k successes.'),
-        wrong(binomialCdf(k,n,p), 'mass-vs-cdf', 'Exactly k is a single probability mass.')];
+        wrong(binomialCdf(k,n,p), 'mass-vs-cdf', 'Exactly k is a single probability mass.'),
+        wrong(binomialPmf(k,n,1-p),'success-failure-swapped','Use the success probability on the k successes.')];
       visual = graph('binomial', { n: n, p: p }, [[k, k]], [mark(k, 'exact count')]);
     } else if (mode === 'cdf') {
       work = [step('Find the last count in the left-tail sum.', right ? k - 1 : k,
         right ? 'For at least k, subtract P(X ≤ k − 1) from one.' : 'For at most k, include the mass at k.'),
         step('Find the requested cumulative probability.', answer, 'Add the included binomial masses.')];
       misses = [wrong(binomialPmf(k,n,p), 'mass-vs-cdf', 'A tail contains multiple counts.'),
-        wrong(right ? 1 - binomialCdf(k,n,p) : binomialCdf(k-1,n,p), 'threshold-off-by-one', 'Include k itself.')];
+        wrong(right ? 1 - binomialCdf(k,n,p) : binomialCdf(k-1,n,p), 'threshold-off-by-one', 'Include k itself.'),
+        wrong(1-answer,'opposite-tail','Sum counts in the direction named by the inequality.')];
       visual = graph('binomial', { n: n, p: p }, right ? [[k, n]] : [[0, k]], [mark(k, 'included boundary')]);
     } else {
       var z = (cutoff - mu) / sd;
@@ -4053,7 +4115,8 @@ var TS = (function () {
         step('Find the continuity-adjusted boundary.', cutoff, right ? 'At least k starts half a unit below k.' : 'At most k ends half a unit above k.'),
         step('Find the requested normal-tail probability.', answer, 'Standardize the corrected boundary to z = ' + display(z) + ' and use the requested tail.')];
       misses = [wrong(right ? normalCdf((mu - k) / sd) : normalCdf(k,mu,sd), 'missing-continuity-correction', 'Adjust the integer endpoint by half a count.'),
-        wrong(1-answer, 'opposite-tail', 'Use the same tail as the original count inequality.')];
+        wrong(1-answer, 'opposite-tail', 'Use the same tail as the original count inequality.'),
+        wrong(right?normalCdf((mu-k-0.5)/sd):normalCdf(k-0.5,mu,sd),'correction-direction','Use k − 0.5 for at least k and k + 0.5 for at most k.')];
       visual = graph('normal', { mu: mu, sigma: sd }, right ? [[cutoff, null]] : [[null, cutoff]], [mark(cutoff, 'corrected boundary')]);
     }
     return item(stem, { n:n,p:p,k:k,mode:mode,right:!!right }, answer, work, misses, visual, mode === 'approx' ? ['normal-probability'] : []);
@@ -4072,7 +4135,12 @@ var TS = (function () {
         [step('How many records meet the given condition?', count, 'Restrict the denominator to records with ' + condition + '.'),
           step('Find the conditional probability.', ab / count, 'Divide the intersection count by the conditioning count.')],
         [wrong(ab/n,'unconditional-denominator','Use only records satisfying the given condition.'),
-          wrong(ab/(reversed?b:a),'reverse-conditioned-event','The event following | is the conditioning event.')], visual, ['probability-rules']);
+          wrong(ab/(reversed?b:a),'reverse-conditioned-event','The event following | is the conditioning event.'),
+        wrong(1-ab/count,'conditional-complement','Count the intersection in the numerator, rather than those missing the requested event.')],
+        table(['First branch','Count','Second branch','Count'],[
+          [condition,count,'↳ '+target,ab],['','','↳ Not '+target,count-ab],
+          ['Not '+condition,n-count,'↳ '+target,reversed?bOnly:aOnly],
+          ['','','↳ Not '+target,neither]]), ['probability-rules']);
     }
     if (mode === 'bayes') {
       var prior = r(4, 16)/100, sensitivity = r(82, 97)/100, falsePositive = r(5, 18)/100;
@@ -4084,8 +4152,11 @@ var TS = (function () {
           step('Find the total probability of a positive.', totalPositive, 'Add the true-positive and false-positive probabilities across both groups.'),
           step('Find P(condition | positive).', posterior, 'Divide the joint true-positive probability by the total positive probability.')],
         [wrong(sensitivity,'inverse-probability','P(positive | condition) has the opposite conditioning direction.'),
-          wrong(trueMass/(trueMass+falsePositive),'forget-base-rate','Weight false positives by the share without the condition.')],
-        table(['Group','Population probability','Positive within group'],[['Has condition',prior,sensitivity],['No condition',1-prior,falsePositive]]),
+          wrong(trueMass/(trueMass+falsePositive),'forget-base-rate','Weight false positives by the share without the condition.'),
+        wrong(trueMass,'joint-not-posterior','Divide the joint true-positive probability by the total positive probability.')],
+        table(['First branch','P(group)','Second branch','P(result | group)'],[
+          ['Has condition',prior,'↳ Positive',sensitivity],['', '', '↳ Negative',1-sensitivity],
+          ['No condition',1-prior,'↳ Positive',falsePositive],['', '', '↳ Negative',1-falsePositive]]),
         ['conditional-probability']);
     }
     var mode2 = d > 1 && r(0,1) ? 'neither' : 'union';
@@ -4094,7 +4165,51 @@ var TS = (function () {
       [step('How many records are in A ∪ B?', union, 'Add the counts in A and B, then subtract the overlap counted twice.'),
         step('Find the requested probability.', answer, mode2==='neither'?'Take the complement of P(A ∪ B).':'Divide the union count by the total.')],
       [wrong(mode2==='neither'?union/n:(a+b)/n,'overlap-or-complement','The intersection counts once in the union. Neither is the complement of the union.'),
-        wrong(ab/n,'union-vs-intersection','The shared group alone is the intersection, which is different from the requested event.')],visual);
+        wrong(ab/n,'union-vs-intersection','The shared group alone is the intersection, which is different from the requested event.'),
+        wrong((aOnly+bOnly)/n,'exclusive-or','An inclusive union includes records that satisfy both events.')],visual);
+  }
+
+  function discreteVariable(r,d) {
+    var xs=[0,r(1,4),r(5,8)], p1=r(12,30), p2=r(20,40), ps=[p1/100,p2/100,(100-p1-p2)/100];
+    var mu=sum(xs.map(function(x,i){return x*ps[i];}));
+    var second=sum(xs.map(function(x,i){return x*x*ps[i];}));
+    var variance=second-mu*mu, wantVariance=d>1;
+    var answer=wantVariance?variance:mu;
+    return item('A discrete random variable X has values ['+values(xs)+'] with corresponding probabilities ['+values(ps)+
+      ']. Find '+(wantVariance?'Var(X).':'E(X).'),{x:xs,probabilities:ps},answer,
+      [step('What is the sum of the probabilities?',1,'The listed outcomes exhaust the distribution.'),
+        step('Find the expected value.',mu,'Sum x × P(X = x) across the outcomes.')].concat(wantVariance?[
+        step('Find the second moment.',second,'Sum x² × P(X = x).'),
+        step('Find the variance.',variance,'Subtract E(X)² from E(X²).')]:[]),
+      wantVariance?[wrong(second,'uncentered-second-moment','Subtract the squared mean from the second moment.'),
+        wrong(Math.sqrt(variance),'variance-vs-sd','The square root of variance is the standard deviation.'),
+        wrong(squares(xs,mean(xs))/xs.length,'uniform-weights','Weight deviations by the probabilities.')]:
+        [wrong(mean(xs),'uniform-weights','Use the stated probabilities as weights.'),
+          wrong(second,'first-vs-second-moment','Use x, without squaring it, to find E(X).'),
+          wrong(sum(xs),'unweighted-sum','Multiply each outcome by its probability before summing.')],
+      table(['Outcome','Probability'],xs.map(function(x,i){return [x,ps[i]];})));
+  }
+
+  function linearCombination(r,d) {
+    var a=r(2,4), b=-r(2,5), c=r(3,8), xMean=r(12,20), yMean=r(4,10), vx=r(9,20), vy=r(4,8);
+    var cov=d>=4?r(1,4):0, wantVariance=d>1;
+    var mu=a*xMean+b*yMean+c, independentVariance=a*a*vx+b*b*vy;
+    var variance=independentVariance+2*a*b*cov, answer=wantVariance?variance:mu;
+    return item('X and Y have means '+xMean+' and '+yMean+' and variances '+vx+' and '+vy+'. '+
+      (cov?'Their covariance is '+cov+'. ':'They are independent. ')+'For W = '+a+'X − '+(-b)+'Y + '+c+
+      ', find '+(wantVariance?'Var(W).':'E(W).'),{a:a,b:b,c:c,xMean:xMean,yMean:yMean,xVariance:vx,yVariance:vy,covariance:cov},answer,
+      wantVariance?[step('Find the sum of the scaled variance terms.',independentVariance,'Square each coefficient and multiply by its variable’s variance.'),
+        step('Find the covariance contribution.',2*a*b*cov,'Use 2ab Cov(X,Y). It is zero under independence.'),
+        step('Find Var(W).',variance,'Add the variance and covariance contributions. The constant has zero variance.')]:
+        [step('Find the expected value of the variable terms.',mu-c,'Scale each mean by its signed coefficient and add.'),
+          step('Find E(W).',mu,'Add the constant to the expected value.')],
+      wantVariance?[wrong(a*vx+b*vy+2*a*b*cov,'linear-variance-weights','Variance terms are weighted by the squared coefficients.'),
+        wrong(variance+c,'constant-changes-variance','A constant shifts the mean and leaves variability unchanged.'),
+        wrong(cov?independentVariance:a*a*vx-b*b*vy,'wrong-variance-sign','Each squared coefficient is positive. Include the signed covariance term when supplied.')]:
+        [wrong(mu-c,'omitted-constant','The constant contributes to the mean.'),
+          wrong(a*xMean-b*yMean+c,'lost-negative-weight','Use the signed coefficient on each mean.'),
+          wrong(a*a*xMean+b*b*yMean+c,'squared-mean-weights','Use the coefficients directly when combining means.')],
+      table(['Variable','Mean','Variance'],[['X',xMean,vx],['Y',yMean,vy]]),['discrete-random-variables']);
   }
 
   function sampling(r, d, mode) {
@@ -4116,7 +4231,8 @@ var TS = (function () {
           step('What is the sampling standard deviation?',se,'Independent averaging reduces the standard deviation by √n.'),
           step('Pick the limiting shape.',shape,'The CLT describes the shape of the distribution of the standardized mean, even when individuals are right-skewed.')],
         [wrong('population-normal','clt-population','The CLT changes the shape of the sampling distribution, not the population.'),
-          wrong('still-skewed','clt-sampling','A mean of many independent finite-variance observations tends toward a normal approximation.')],visual,['sampling-mean']);
+          wrong('still-skewed','clt-sampling','A mean of many independent finite-variance observations tends toward a normal approximation.'),
+        wrong('uniform','clt-uniform','The CLT gives a normal approximation, with more density around its center.')],visual,['sampling-mean']);
     }
     var stem = proportion ? 'An i.i.d. Bernoulli sample of size ' + n + ' has population success probability ' + display(p) + '.' :
       'An i.i.d. sample of size ' + n + ' comes from a normal population with mean ' + mu + ' and SD ' + sigma + '.';
@@ -4174,7 +4290,8 @@ var TS = (function () {
   function meanTest(r, d, mode) {
     var n1 = r(12, 21+d*6), n2 = r(14, 29+d*6), sd1 = r(5, 15), sd2 = r(6, 19);
     var a = r(35, 81), effect = (r(0,1)?1:-1)*r(1, 6+d), b = a-effect;
-    var two = mode==='two-z'||mode==='welch', paired=mode==='paired', useT=mode==='t'||mode==='welch'||paired;
+    var pooled=mode==='pooled', welch=mode==='welch', two=mode==='two-z'||welch||pooled, paired=mode==='paired';
+    var useT=mode==='t'||welch||pooled||paired;
     var side = eventSide(r,d), df = useT ? n1-1 : null, observed=two?effect:a, nullValue = two||paired?0:b;
     var se = sd1/Math.sqrt(n1), label=two?'μ1 − μ2':paired?'μd':'μ', detail, g={ mode:mode,tail:side,nullValue:nullValue }, steps=[];
     if (paired) {
@@ -4188,10 +4305,16 @@ var TS = (function () {
     } else if (two) {
       var v1=sd1*sd1/n1, v2=sd2*sd2/n2;
       se=Math.sqrt(v1+v2);
-      if (useT) df=(v1+v2)*(v1+v2)/(v1*v1/(n1-1)+v2*v2/(n2-1));
+      if (welch) df=Math.pow(v1+v2,2)/(v1*v1/(n1-1)+v2*v2/(n2-1));
+      if (pooled) {
+        df=n1+n2-2;
+        var sp2=((n1-1)*sd1*sd1+(n2-1)*sd2*sd2)/df;
+        se=Math.sqrt(sp2*(1/n1+1/n2));
+        steps.push(step('Find the pooled variance.',sp2,'Weight each sample variance by its own degrees of freedom, then divide by their sum.'));
+      }
       var kind = useT?'sample SD':'known population SD';
       detail='Independent normal samples have n1 = '+n1+', x̄1 = '+a+', '+kind+'1 = '+sd1+
-        '; n2 = '+n2+', x̄2 = '+b+', '+kind+'2 = '+sd2+'. ';
+        '; n2 = '+n2+', x̄2 = '+b+', '+kind+'2 = '+sd2+'. '+(pooled?'Assume equal population variances. ':'');
       g.n1=n1;g.n2=n2;g.mean1=a;g.mean2=b;g.sd1=sd1;g.sd2=sd2;
       steps.push(step('Find x̄1 − x̄2.',observed,'The comparison order is sample 1 minus sample 2.'));
     } else {
@@ -4200,16 +4323,17 @@ var TS = (function () {
       g.n=n1;g.sampleMean=a;g[useT?'sampleSD':'populationSD']=sd1;
     }
     var stat=(observed-nullValue)/se, p=tailProbability(stat,side,df), test=useT?'t':'z';
-    steps.push(step('Find the standard error.',se,two?'Take √(SD1²/n1 + SD2²/n2).':'Divide the SD by √n.'));
-    if(useT)steps.push(step('Find the reference degrees of freedom.',df,mode==='welch'?
+    steps.push(step('Find the standard error.',se,pooled?'Use √(sp²(1/n1 + 1/n2)).':two?'Take √(SD1²/n1 + SD2²/n2).':'Divide the SD by √n.'));
+    if(useT)steps.push(step('Find the reference degrees of freedom.',df,pooled?'Use n1 + n2 − 2.':welch?
       'Use (s1²/n1 + s2²/n2)² divided by the sum of (si²/ni)²/(ni−1). Keep the fractional result.':'Use n − 1.'));
     steps.push(step('Find the '+test+' statistic.',stat,'Subtract the null value from the sample estimate and divide by the standard error.'));
     steps=steps.concat(tailSteps(stat,side,df,p));
     return item(detail+'Test H0: '+label+' = '+nullValue+' against H1: '+label+' '+altText(side)+' '+nullValue+
-      ' with a '+(mode==='welch'?'Welch ':paired?'paired ':'')+test+' test. Find the p-value.',
+      ' with a '+(welch?'Welch ':pooled?'pooled two-sample ':paired?'paired ':'')+test+' test. Find the p-value.',
       g,p,steps,[wrong(tailProbability(-stat,side==='two-sided'?'left':side,df),'wrong-alternative-tail','Use the tail specified by H1. A two-sided test doubles the symmetric tail.'),
         wrong(tailProbability(stat,side,df==null?n1-1:null),'wrong-reference-distribution',useT?'Population SD is unknown. Use the t reference distribution.':'With a known population SD use the normal reference.'),
-        wrong(stat,'statistic-not-probability','The test statistic is a standardized distance. The p-value is an area.')],
+        wrong(stat,'statistic-not-probability','The test statistic is a standardized distance. The p-value is an area.'),
+        wrong(tailProbability(observed-nullValue,side,df),'unstandardized-difference','Divide the difference from the null by its standard error before finding a tail area.')],
       graph(useT?'t':'normal',useT?{df:df}:{mu:0,sigma:1},region(side,stat),[mark(stat,'observed '+test)]));
   }
 
@@ -4242,7 +4366,8 @@ var TS = (function () {
     return item('The test statistic is '+kind+' = '+display(stat)+(df==null?' under a standard normal null': ' with '+df+' degrees of freedom')+
       '. The alternative is '+side+'. Find the p-value.',{statistic:stat,df:df,tail:side},p,tailSteps(stat,side,df,p),
       [wrong(tailProbability(-stat,side==='two-sided'?'left':side,df),'wrong-alternative-tail','Use the tail in the alternative hypothesis.'),
-        wrong(stat,'statistic-not-probability','The statistic is a location on the horizontal axis. The p-value is an area.')],
+        wrong(stat,'statistic-not-probability','The statistic is a location on the horizontal axis. The p-value is an area.'),
+        wrong(side==='two-sided'?p/2:Math.min(1,2*tailProbability(stat,side,df)),'unnecessary-tail-factor','Double the smaller tail only for a two-sided test.')],
       graph(df==null?'normal':'t',df==null?{mu:0,sigma:1}:{df:df},region(side,stat),[mark(stat,'test statistic')]));
   }
 
@@ -4271,6 +4396,8 @@ var TS = (function () {
     var lower=normalCdf(lo,truth,se), upper=normalCdf((truth-hi)/se);
     var power=side==='left'?lower:side==='right'?upper:lower+upper;
     var wantBeta=d>=3&&!!r(0,1), answer=wantBeta?1-power:power;
+    var wideLower=normalCdf(lo,truth,sigma), wideUpper=normalCdf((truth-hi)/sigma);
+    var widePower=side==='left'?wideLower:side==='right'?wideUpper:wideLower+wideUpper;
     var work=[step('Find the standard error of x̄.',se,'Divide the known population SD by √n.'),
       step('Find the positive critical z magnitude.',critical,'Use 1−α for a one-sided test and 1−α/2 for a two-sided test.')];
     if(side!=='right')work.push(step('Find the lower rejection cutoff.',lo,'Use μ0 − zcrit × SE.'));
@@ -4281,7 +4408,8 @@ var TS = (function () {
       ' and α = '+display(alpha)+'. If the actual mean is '+truth+', find '+(wantBeta?'the probability of Type II error.':'the power.'),
       {nullMean:mu0,trueMean:truth,sigma:sigma,n:n,tail:side,alpha:alpha,requested:wantBeta?'beta':'power'},answer,work,
       [wrong(1-answer,'beta-vs-power','Power is the rejection probability under the alternative. β is its complement.'),
-        wrong(alpha,'test-level-not-power','α describes rejection when the null is true. Use the specified actual mean.')],
+        wrong(alpha,'test-level-not-power','α describes rejection when the null is true. Use the specified actual mean.'),
+        wrong(wantBeta?1-widePower:widePower,'population-vs-sampling-spread','Use σ/√n in the sampling distribution of the mean.')],
       graph('normal',{mu:truth,sigma:se},side==='two-sided'?[[null,lo],[hi,null]]:side==='left'?[[null,lo]]:[[hi,null]],
         (side==='two-sided'?[mark(lo,'lower rejection cutoff'),mark(hi,'upper rejection cutoff')]:[mark(side==='left'?lo:hi,'rejection cutoff')])),['type-i-ii']);
   }
@@ -4324,13 +4452,19 @@ var TS = (function () {
         wrong(p,'statistic-not-probability','Report the chi-square statistic before converting it to a tail probability.')]:
         [wrong(1-p,'chi-square-left-tail','Larger discrepancies are evidence against the null, so use the right tail.'),
           wrong(statistic,'statistic-not-probability','Convert the statistic to the upper-tail probability.')],
-      graph('chisq',{df:df},[[statistic,null]],[mark(statistic,'observed chi-square')]),[]);
+      independence?table(['Expected counts','A','B','C'],counts.map(function(row,i){
+        return ['Group '+(i+1)].concat(expected.slice(i*row.length,(i+1)*row.length).map(function(e,j){
+          return i===0&&j===0?'?':e;
+        }));
+      })):graph('chisq',{df:df},[[statistic,null]],[mark(statistic,'observed chi-square')]),[]);
   }
 
   function regressionProblem(r,d,mode) {
-    var lo=r(2,11), offset=r(12,45), rawSlope=(r(0,1)?1:-1)*r(2,6);
+    var inference=mode==='slope-test'||mode==='slope-ci'||mode==='response-interval';
+    var lo=r(2,11), offset=r(12,45), rawSlope=(r(0,1)?1:-1)*(inference?r(0,4):r(2,6));
     var xs=[lo,lo+2,lo+4,lo+7,lo+10], noise=d<=2?[2,-3,1,3,-3]:[4,-5,2,5,-6];
-    var ys=xs.map(function(x,i){return offset+rawSlope*(x-lo)+noise[i];});
+    var scale=inference?r(1,3):1;
+    var ys=xs.map(function(x,i){return offset+rawSlope*(x-lo)+scale*noise[i];});
     var xm=mean(xs), ym=mean(ys), sxx=squares(xs,xm), syy=squares(ys,ym);
     var sxy=sum(xs.map(function(x,i){return (x-xm)*(ys[i]-ym);}));
     var slope=sxy/sxx, intercept=ym-slope*xm, corr=sxy/Math.sqrt(sxx*syy), rsq=corr*corr;
@@ -4342,10 +4476,52 @@ var TS = (function () {
       step('Find Sxy.',sxy,'Sum the product of each pair’s centered x and centered y.')];
     var line = [step('Find the least-squares slope.',slope,'Divide Sxy by Sxx = '+display(sxx)+'.'),
       step('Find the intercept.',intercept,'Use ȳ − b1x̄.')];
-    if (mode==='correlation') {
+    if (inference) {
+      var df=xs.length-2, mse=sum(xs.map(function(x,i){return Math.pow(ys[i]-intercept-slope*x,2);}))/df;
+      work=basic.concat(line,[step('Find the residual mean square.',mse,'Divide the sum of squared residuals by n − 2.')]);
+      var slopeSE=Math.sqrt(mse/sxx);
+      if (mode==='slope-test') {
+        var side=eventSide(r,d), t=slope/slopeSE;
+        answer=tailProbability(t,side,df);
+        problem='Test H0: β1 = 0 against H1: β1 '+altText(side)+' 0. Find the p-value.';
+        g.tail=side;
+        work=work.concat([step('Find the slope standard error.',slopeSE,'Use √(MSE/Sxx).'),
+          step('Find the t statistic.',t,'Divide the observed slope by its standard error.')],tailSteps(t,side,df,answer));
+        misses=[wrong(t,'statistic-not-probability','The t statistic locates the tail. Report its probability.'),
+          wrong(tailProbability(t,side,null),'normal-vs-t','The slope standard error is estimated. Use a t reference with n − 2 degrees of freedom.'),
+          wrong(tailProbability(-t,side==='two-sided'?'left':side,df),'wrong-alternative-tail','Choose the tail specified by H1.'),
+          wrong(tailProbability(t,side,df+1),'regression-df','Estimating the intercept and slope leaves n − 2 degrees of freedom.')];
+      } else {
+        var response=mode==='response-interval', individual=response&&r(0,1)===1;
+        xValue=lo+r(3,9);
+        var center=response?intercept+slope*xValue:slope;
+        var leverage=1/xs.length+Math.pow(xValue-xm,2)/sxx;
+        var se=response?Math.sqrt(mse*(leverage+(individual?1:0))):slopeSE;
+        var otherSE=response?Math.sqrt(mse*(leverage+(individual?0:1))):Math.sqrt(mse);
+        var level=[0.9,0.95,0.99][r(0,2)], critical=tInv((1+level)/2,df), sign=r(0,1)?1:-1;
+        var margin=critical*se, endpoint=sign===1?'upper':'lower';
+        g.level=level;g.endpoint=endpoint;
+        if(response){g.x=xValue;g.interval=individual?'prediction':'mean-response';}
+        problem='Find the '+endpoint+' endpoint of the '+display(100*level)+'% '+
+          (response?(individual?'prediction interval for one new response':'confidence interval for the mean response')+' at x = '+xValue+'.':
+            'confidence interval for the population slope.');
+        answer=center+sign*margin;
+        if(response)work.push(step('Find the fitted response at the specified x.',center,'Evaluate b0 + b1x.'));
+        work.push(step('Find the standard error for this interval.',se,response?
+          'Use √(MSE × (1/n + (x − x̄)²/Sxx'+(individual?' + 1':'')+')).':'Use √(MSE/Sxx).'),
+          step('Find the two-sided t critical value.',critical,'Split the tail area equally and use n − 2 degrees of freedom.'),
+          step('Find the '+endpoint+' endpoint.',answer,'The full interval is ['+display(center-margin)+', '+display(center+margin)+'].'));
+        misses=[wrong(center+sign*critical*otherSE,'wrong-interval-standard-error',response?
+          'Only the interval for a new individual adds 1 inside the leverage term.':'Divide residual mean square by Sxx before taking the square root.'),
+          wrong(center-sign*margin,'wrong-interval-endpoint','Subtract the margin for the lower endpoint and add it for the upper endpoint.'),
+          wrong(center+sign*se*normalInv((1+level)/2),'normal-vs-t','Use the t critical value with n − 2 degrees of freedom.')];
+      }
+      problem='Assume independent, normal errors with constant variance. '+problem;
+    } else if (mode==='correlation') {
       answer=corr;problem='Find Pearson’s sample correlation r.';
       work=basic.concat([step('Find Pearson r.',corr,'Divide Sxy by √(Sxx Syy), using Sxx = '+display(sxx)+' and Syy = '+display(syy)+'.')]);
-      misses=[wrong(rsq,'r-vs-r-square','Correlation includes direction. Squaring gives r².'),wrong(-corr,'lost-direction','The sign is the sign of Sxy.')];
+      misses=[wrong(rsq,'r-vs-r-square','Correlation includes direction. Squaring gives r².'),wrong(-corr,'lost-direction','The sign is the sign of Sxy.'),
+        wrong(slope,'correlation-vs-slope','Correlation divides by both variables’ scales. The slope divides Sxy by Sxx.')];
     } else if (mode==='regression') {
       var k=d===1?'slope':['slope','intercept','r-squared'][r(0,2)];
       g.target=k;
@@ -4354,16 +4530,19 @@ var TS = (function () {
       work=k==='slope'?basic.concat(line.slice(0,1)):k==='intercept'?basic.concat(line):
         basic.concat([step('Find r.',corr,'Divide Sxy by √(Sxx Syy).'),step('Find r².',rsq,'Square the correlation.')]);
       misses=[wrong(k==='intercept'?slope:intercept,'intercept-vs-slope','The intercept is the fitted value at x=0. The slope measures the fitted change per unit of x.'),
-        wrong(k==='r-squared'?corr:rsq,'r-vs-r-square','For r², square r. For a line coefficient, use the slope or intercept formula.')];
+        wrong(k==='r-squared'?corr:rsq,'r-vs-r-square','For r², square r. For a line coefficient, use the slope or intercept formula.'),
+        wrong(k==='slope'?sxy/syy:k==='intercept'?ym:corr*100,'regression-scale','Use Sxx for the slope, use ȳ − b1x̄ for the intercept, and report r² as a fraction.')];
     } else if (mode==='residual') {
       g.x=xValue;g.observedY=ys[index];answer=residual;problem='Find the residual at the observed pair ('+xValue+', '+ys[index]+').';
       work=basic.concat(line,[step('Find the fitted value at the given x.',yhat,'Evaluate b0 + b1x.'),
         step('Find the residual.',residual,'Subtract the fitted value from the observed value.')]);
-      misses=[wrong(-residual,'reversed-residual','Residual = observed − fitted.'),wrong(yhat,'fitted-instead-of-residual','A residual is an error measured relative to the fitted value.')];
+      misses=[wrong(-residual,'reversed-residual','Residual = observed − fitted.'),wrong(yhat,'fitted-instead-of-residual','A residual is an error measured relative to the fitted value.'),
+        wrong(ys[index],'observed-instead-of-residual','Subtract the fitted response from the observed value.')];
     } else {
       g.x=xValue;answer=yhat;problem='Find the fitted prediction when x = '+xValue+'.';
       work=basic.concat(line,[step('Find the fitted prediction.',yhat,'Substitute the supplied x into b0 + b1x.')]);
-      misses=[wrong(slope*xValue,'forgot-intercept','Include the fitted intercept.'),wrong(intercept+slope,'did-not-use-predictor','Multiply the slope by the supplied x.')];
+      misses=[wrong(slope*xValue,'forgot-intercept','Include the fitted intercept.'),wrong(intercept+slope,'did-not-use-predictor','Multiply the slope by the supplied x.'),
+        wrong(slope,'coefficient-instead-of-prediction','Use both regression coefficients and the specified x.')];
     }
     return item('The observed pairs (x, y) are '+points.map(function(pair){return '('+pair.join(', ')+')';}).join(', ')+'. '+problem,
       g,answer,work,misses,{type:'scatter',points:points,line:{slope:slope,intercept:intercept},residuals:mode==='residual'},[]);
@@ -4396,7 +4575,9 @@ var TS = (function () {
         wrong(between/within,'anova-missing-df','Divide each sum of squares by its own degrees of freedom before taking the ratio.')]:
         [wrong(1-p,'anova-left-tail','Large F values signal a difference in means.'),
           wrong(statistic,'statistic-not-probability','Read an F-tail area from the F statistic.')],
-      graph('f',{d1:d1,d2:d2},[[statistic,null]],[mark(statistic,'observed F')]));
+      table(['Source','Sum of squares','df','Mean square','F','p-value'],[
+        ['Between groups',between,d1,mb,wantF?'?':statistic,wantF?'—':'?'],
+        ['Within groups',within,d2,mw,'—','—'],['Total',between+within,d1+d2,'—','—','—']]));
   }
 
   var skills = [];
@@ -4415,6 +4596,8 @@ var TS = (function () {
   skill('binomial-pmf','Binomial probability mass','Distributions',['probability-rules'],'Compute the probability of exactly k successes.',function(r,d){return binomial(r,d,'pmf');});
   skill('binomial-cdf','Cumulative binomial probabilities','Distributions',['binomial-pmf'],'Compute included tails and use complements correctly.',function(r,d){return binomial(r,d,'cdf');});
   skill('binomial-normal','Normal approximation to binomial','Distributions',['normal-probability','binomial-cdf'],'Apply the half-count continuity correction.',function(r,d){return binomial(r,d,'approx');});
+  skill('discrete-random-variables','Discrete random variables','Distributions',['probability-rules'],'Find a probability-weighted mean and variance.',discreteVariable);
+  skill('linear-combinations','Linear combinations of random variables','Distributions',['discrete-random-variables'],'Combine means, variances and covariance using signed coefficients.',linearCombination);
   skill('sampling-mean','Sampling distribution of the mean','Sampling',['normal-probability'],'Calculate the sampling mean and standard error of an average.',function(r,d){return sampling(r,d,'mean');});
   skill('sampling-proportion','Sampling distribution of a proportion','Sampling',['binomial-cdf','normal-probability'],'Use the binomial proportion’s sampling spread.',function(r,d){return sampling(r,d,'proportion');});
   skill('clt','Central limit theorem','Sampling',['sampling-mean'],'Connect large independent samples to an approximately normal sample mean.',function(r,d){return sampling(r,d,'clt');});
@@ -4426,6 +4609,7 @@ var TS = (function () {
   skill('test-mean-t','One-sample mean t test','Testing',['ci-mean-t','p-value'],'Test a population mean with the SD estimated from the sample.',function(r,d){return meanTest(r,d,'t');});
   skill('test-two-mean-z','Independent two-sample mean z test','Testing',['test-mean-z'],'Compare two means with known population SDs.',function(r,d){return meanTest(r,d,'two-z');});
   skill('test-two-mean-t','Welch two-sample t test','Testing',['test-mean-t'],'Compare independent means using unpooled standard errors and Welch degrees of freedom.',function(r,d){return meanTest(r,d,'welch');});
+  skill('test-two-mean-pooled-t','Pooled two-sample t test','Testing',['test-mean-t'],'Pool sample variances when a common population variance is assumed.',function(r,d){return meanTest(r,d,'pooled');});
   skill('test-one-proportion','One-sample proportion z test','Testing',['sampling-proportion','p-value'],'Use the null proportion in the one-sample standard error.',function(r,d){return proportionTest(r,d,false);});
   skill('test-two-proportion','Two-sample proportion z test','Testing',['test-one-proportion'],'Pool the observed proportions under equality.',function(r,d){return proportionTest(r,d,true);});
   skill('test-paired-t','Paired t test','Testing',['test-mean-t'],'Analyze within-pair differences as a one-sample t test.',function(r,d){return meanTest(r,d,'paired');});
@@ -4437,6 +4621,9 @@ var TS = (function () {
   skill('regression','Least-squares coefficients and r²','Regression',['correlation'],'Find the slope, intercept and explained fraction of variation.',function(r,d){return regressionProblem(r,d,'regression');});
   skill('residual','Regression residuals','Regression',['regression'],'Compute observed minus fitted response.',function(r,d){return regressionProblem(r,d,'residual');});
   skill('prediction','Regression prediction','Regression',['regression'],'Evaluate a fitted regression line at an input value.',function(r,d){return regressionProblem(r,d,'prediction');});
+  skill('regression-slope-test','Regression slope t test','Regression',['regression','p-value'],'Test whether the population slope is zero.',function(r,d){return regressionProblem(r,d,'slope-test');});
+  skill('regression-slope-ci','Confidence interval for a regression slope','Regression',['regression-slope-test'],'Use the fitted slope, residual variance and t critical value.',function(r,d){return regressionProblem(r,d,'slope-ci');});
+  skill('regression-response-interval','Mean response and prediction intervals','Regression',['prediction','regression-slope-ci'],'Distinguish uncertainty about a mean response from uncertainty about an individual prediction.',function(r,d){return regressionProblem(r,d,'response-interval');});
   skill('one-way-anova','One-way ANOVA','ANOVA',['descriptive','p-value'],'Compare between-group and within-group variation with an F statistic.',anova);
   // Course-specific exam weights can override these equal planning defaults.
   skills.forEach(function (s) { s.examWeight = 1 / skills.length; });
