@@ -6064,6 +6064,224 @@ var TS = (function () {
 </script>
 
 <style>
+  /* Guided STA301 course (Tutor > Learn): readable long-form lessons, one step per screen */
+  .tc-map { display: grid; gap: 8px; }
+  .tc-row { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); cursor: pointer; }
+  .tc-row.locked { opacity: .55; cursor: default; }
+  .tc-row:focus-visible, .tc-choice:focus-within { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .tc-num { font: 700 20px/1 var(--mono); color: var(--muted); text-align: center; }
+  .tc-row.done .tc-num { color: var(--green); } .tc-row.open .tc-num { color: var(--blue); }
+  .tc-title { font-weight: 600; } .tc-sub { color: var(--muted); font-size: 13px; }
+  .tc-bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 8px 0 14px; }
+  .tc-bar i { display: block; height: 6px; background: var(--blue); }
+  .tc-head { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+  .tc-step { color: var(--muted); font: 600 12px var(--mono); letter-spacing: .04em; text-transform: uppercase; }
+  .tc-body { max-width: 72ch; font-size: 16.5px; line-height: 1.65; }
+  .tc-body h2 { font-size: 22px; margin: 4px 0 12px; } .tc-body p { margin: 0 0 12px; }
+  .tc-box { border: 1px solid var(--line); border-left: 3px solid var(--c, var(--blue)); border-radius: 10px; padding: 10px 14px; margin: 12px 0; background: var(--card2); }
+  .tc-box b.t { display: block; font-size: 13px; color: var(--c, var(--blue)); margin-bottom: 4px; text-transform: none; }
+  .tc-code { font: 13px/1.55 var(--mono); background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-x: auto; margin: 6px 0; }
+  .tc-code .ln { display: grid; grid-template-columns: minmax(0, 1fr); } .tc-code .ex { color: var(--muted); font-family: inherit; font-size: 12px; margin: 0 0 6px 12px; }
+  .tc-q { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 16px 0; background: var(--card); }
+  .tc-q .stem { white-space: pre-wrap; margin-bottom: 8px; font-weight: 500; }
+  .tc-choice { display: flex; gap: 8px; align-items: flex-start; padding: 6px 4px; border-radius: 8px; cursor: pointer; }
+  .tc-ok { color: var(--green); } .tc-bad { color: var(--red); }
+  .tc-nav { display: flex; gap: 8px; justify-content: space-between; margin-top: 18px; flex-wrap: wrap; }
+  .tc-cite { color: var(--dim); font-size: 12px; }
+  @media (max-width: 520px) { .tc-body { font-size: 16px; } .tc-row { grid-template-columns: 36px 1fr; } .tc-row > :last-child { grid-column: 2; } }
+</style>
+<script>
+  // ======================= Tutor > Learn: the guided course =======================
+  (function () {
+    var STEP_LABEL = { goals: 'Goals', worked: 'Worked example → your turn', r: 'R in practice', quiz: 'Lesson quiz', recap: 'Recap' };
+    function st() { return OS.state.tc = OS.state.tc || { view: 'map' }; }
+    function paint() { OS.rerender(); }
+    function paras(list) { return (list || []).map(function (p) { return '<p>' + esc(p) + '</p>'; }).join(''); }
+    function code(lines) {
+      return (lines || []).length ? '<div class="tc-code">' + lines.map(function (l) {
+        return '<div class="ln"><code>' + esc(l.code) + '</code><div class="ex">' + esc(l.explain) + '</div></div>'; }).join('') + '</div>' : '';
+    }
+    function steps(L) {
+      var s = ['goals'];
+      (L.sections || []).forEach(function (x, i) { s.push('s' + i); });
+      if ((L.skillIds || []).length) s.push('worked');
+      if (allCode(L).length) s.push('r');
+      s.push('quiz', 'recap');
+      return s;
+    }
+    function allCode(L) {
+      var out = [];
+      (L.sections || []).forEach(function (s) { (s.code || []).forEach(function (c) { out.push(c); }); (s.examples || []).forEach(function (e) { (e.code || []).forEach(function (c) { out.push(c); }); }); });
+      (L.introExamples || []).forEach(function (e) { (e.code || []).forEach(function (c) { out.push({ code: c, explain: '' }); }); });
+      return out;
+    }
+    function choiceList(name, q, picked, disabled) {
+      return (q.choices || []).map(function (c) {
+        return '<label class="tc-choice"><input type="radio" name="' + name + '" value="' + esc(c.id) + '"' + (picked === c.id ? ' checked' : '') + (disabled ? ' disabled' : '') + '> <span>' + esc(c.text) + '</span></label>';
+      }).join('');
+    }
+
+    // ---------- course map ----------
+    function mapView() {
+      return OS.ui.view(OS.load('tutor.course', { topicId: 'sta301' }), function (C) {
+        if (!C.lessons.length) return OS.ui.empty(C.source);
+        var done = C.lessons.filter(function (l) { return l.status === 'done'; }).length;
+        return '<div class="card" style="margin-bottom:12px"><div class="tc-head"><h3 class="label" style="margin:0">STA301 course · ' + done + ' of ' + C.lessons.length + ' lessons done</h3>' +
+          (C.current ? '<button class="os-btn primary" onclick="TC.open(' + C.current + ')">' + (done ? 'Continue: lesson ' + C.current : 'Start lesson ' + C.current) + '</button>' : '') + '</div>' +
+          '<div class="tc-bar" role="progressbar" aria-valuemin="0" aria-valuemax="' + C.lessons.length + '" aria-valuenow="' + done + '"><i style="width:' + Math.round(done / C.lessons.length * 100) + '%"></i></div>' +
+          '<div class="dim" style="font-size:13px">Final exam in ' + C.pace.daysLeft + ' days · ' + C.pace.lessonsLeft + ' lessons left · about ' + C.pace.perDay + ' per day to finish in time. ' + esc(C.source) + '</div></div>' +
+          '<div class="tc-map">' + C.lessons.map(function (l) {
+            var lock = l.status === 'locked';
+            return '<div class="tc-row ' + l.status + '" tabindex="0" role="button" aria-label="Lesson ' + l.number + ' ' + esc(l.title) + ', ' + l.status + '"' +
+              (lock ? '' : ' onclick="TC.open(' + l.number + ')" onkeydown="if(event.key===\'Enter\')TC.open(' + l.number + ')"') + '>' +
+              '<div class="tc-num">' + (l.status === 'done' ? '✓' : l.number) + '</div><div><div class="tc-title">Lesson ' + l.number + ' · ' + esc(l.title) + '</div>' +
+              '<div class="tc-sub">' + l.sections + ' sections' + (l.quizBest != null ? ' · best quiz ' + Math.round(l.quizBest * 100) + '%' : '') + (l.step ? ' · stopped at ' + esc(STEP_LABEL[l.step] || 'section ' + (+String(l.step).slice(1) + 1)) : '') + '</div></div>' +
+              '<div>' + (lock ? '<button class="os-btn" onclick="event.stopPropagation();TC.open(' + l.number + ',\'quiz\')">Skip with a test</button>' : OS.ui.badge(l.status === 'done' ? 'done' : 'open', l.status === 'done' ? 'ok' : 'info')) + '</div></div>';
+          }).join('') + '</div>';
+      });
+    }
+
+    // ---------- lesson player ----------
+    function lessonView() {
+      var S = st();
+      return OS.ui.view(OS.load('tutor.courseLesson', { number: S.number }), function (L) {
+        var list = steps(L), i = Math.max(0, list.indexOf(S.step)), step = list[i];
+        var label = step[0] === 's' && step !== 'r' ? 'Section ' + (+step.slice(1) + 1) + ' of ' + L.sections.length : STEP_LABEL[step];
+        var body = step === 'goals' ? goals(L) : step === 'worked' ? worked(L) : step === 'r' ? rStep(L) : step === 'quiz' ? quiz(L) : step === 'recap' ? recap(L) : section(L, +step.slice(1));
+        var canNext = step[0] !== 's' || step === 'r' || (S.answered || {})[L.sections[+step.slice(1)].id] || !L.sections[+step.slice(1)].check;
+        return '<div class="tc-head"><div><div class="tc-step">Lesson ' + L.number + ' · ' + esc(label) + ' · step ' + (i + 1) + ' of ' + list.length + '</div></div>' +
+          '<button class="os-btn" onclick="TC.map()">Course map</button></div>' +
+          '<div class="tc-bar"><i style="width:' + Math.round((i + 1) / list.length * 100) + '%"></i></div>' +
+          '<div class="card"><div class="tc-body">' + body + '</div>' +
+          '<div class="tc-nav"><button class="os-btn" ' + (i ? 'onclick="TC.go(-1)"' : 'disabled') + '>Back</button>' +
+          (step === 'quiz' || step === 'recap' ? '' : '<button class="os-btn primary" ' + (canNext ? 'onclick="TC.go(1)"' : 'disabled title="Answer the check question first"') + '>Next</button>') + '</div></div>';
+      });
+    }
+    function goals(L) {
+      return '<h2>Lesson ' + L.number + ' · ' + esc(L.title) + '</h2>' + paras(L.intro) +
+        '<p><b>By the end you can:</b></p><ul>' + (L.objectives || []).map(function (o) { return '<li>' + esc(o) + '</li>'; }).join('') + '</ul>' +
+        '<p class="dim">' + L.sections.length + ' sections, each with a quick check, then a worked example, ' + ((L.skillIds || []).length ? 'practice, ' : '') + 'a quiz (80% to pass) and a recap.</p>';
+    }
+    function section(L, k) {
+      var s = L.sections[k], S = st(), R = (S.checks || {})[s.id];
+      var html = '<h2>' + esc(s.n + '. ' + s.heading) + '</h2>' + paras(s.paras) +
+        (s.callouts || []).map(function (c) { return '<div class="tc-box" style="--c:var(--amber)"><b class="t">' + esc(c.title) + '</b>' + paras(c.paras) + '</div>'; }).join('') +
+        (s.examples || []).map(function (e) { return '<div class="tc-box" style="--c:var(--teal)"><b class="t">Example · ' + esc(e.title) + '</b>' + paras(e.paras) + code(e.code) + '</div>'; }).join('') +
+        code(s.code) + (s.page ? '<div class="tc-cite">From your study notes, page ' + s.page + '</div>' : s.paras.length ? '<div class="tc-cite">From the Tutor\'s own lesson</div>' : '');
+      if (s.check) html += '<div class="tc-q" role="group" aria-label="Check question"><div class="stem">' + esc(s.check.stem) + '</div>' + choiceList('tc-chk', s.check, R && R.picked, R && R.correct) +
+        (R ? '<p class="' + (R.correct ? 'tc-ok' : 'tc-bad') + '" role="status">' + esc(R.feedback) + '</p>' + (R.correct ? '' : '<p class="dim">The answer is in this sentence: “' + esc(R.explanation) + '”</p>') : '') +
+        (R && R.correct ? '' : '<button class="os-btn primary" onclick="TC.check(\'' + esc(s.id) + '\',\'' + esc(s.check.id) + '\')">Check</button>') + '</div>';
+      return html;
+    }
+    function worked(L) {
+      return '<h2>Worked example → your turn</h2>' + (L.skillIds || []).map(function (sid) {
+        return OS.ui.view(OS.load('tutor.lesson', { topicId: 'sta301', skillId: sid }), function (X) {
+          var ex = X.example, F = X.fadedExample, R = (st().faded || {})[sid];
+          var out = '<h3 style="font-size:17px;margin:14px 0 6px">' + esc(X.skill.name) + '</h3>';
+          if (ex) out += '<div class="tc-box" style="--c:var(--teal)"><b class="t">Worked example</b><p>' + esc(ex.stem) + '</p>' + (ex.graph && window.TV ? TV.render(ex.graph) : '') +
+            '<ol>' + (ex.steps || []).map(function (s) { return '<li>' + esc(s.prompt) + (s.answer != null ? ' → <b>' + esc(String(s.answer)) + '</b>' : '') + (s.explanation ? '<div class="dim">' + esc(s.explanation) + '</div>' : '') + '</li>'; }).join('') + '</ol></div>';
+          if (F && (F.steps || []).length) {
+            var last = F.steps[F.steps.length - 1];
+            out += '<div class="tc-box" style="--c:var(--violet)"><b class="t">Your turn: finish the last step</b><p>' + esc(F.stem) + '</p><ol>' + F.steps.map(function (s, i) {
+              return i < F.steps.length - 1 ? '<li>' + esc(s.prompt) + ' → <b>' + esc(String(s.answer)) + '</b></li>' : '<li><b>' + esc(s.prompt) + '</b></li>'; }).join('') + '</ol>' +
+              (last.responseType === 'choice' ? choiceList('tc-f-' + sid, { choices: last.choices }, R && R.value, R && R.correct) : '<input id="os-f-tc-f-' + esc(sid) + '" inputmode="decimal" aria-label="Your answer" style="max-width:220px" value="' + esc(R ? R.value : '') + '">') +
+              ' <button class="os-btn primary" onclick="TC.faded(\'' + esc(sid) + '\',\'' + esc(last.responseType) + '\')">Check</button>' +
+              (R ? '<p class="' + (R.correct ? 'tc-ok' : 'tc-bad') + '">' + esc(R.feedback) + '</p>' : '') + '</div>';
+          }
+          return out;
+        });
+      }).join('');
+    }
+    function rStep(L) {
+      return '<h2>R in practice</h2><p>Every R line from this lesson, with what it does. Read each one, then run it yourself in the R lab.</p>' + code(allCode(L)) +
+        '<p><button class="os-btn primary" onclick="location.hash=\'#/os/tutor/rlab\'">Open the R lab</button></p>';
+    }
+    function quiz(L) {
+      var S = st(), Q = S.quiz;
+      if (!Q || Q.number !== L.number) {
+        OS.call('tutor.courseQuiz', { number: L.number, attempt: S.attempt || 0 }).then(function (q) { st().quiz = { number: L.number, items: q.items, recall: q.recall, resp: {}, result: null }; paint(); })
+          .catch(function (e) { st().quiz = { number: L.number, error: String(e.message || e) }; paint(); });
+        return '<h2>Lesson quiz</h2>' + OS.ui.skeleton(4);
+      }
+      if (Q.error) return '<div class="os-err">' + esc(Q.error) + '</div>';
+      var R = Q.result, res = {};
+      if (R) R.items.forEach(function (x) { res[x.checkId] = x; });
+      return '<h2>Lesson quiz</h2><p class="dim">One question per section. 80% unlocks the next lesson; anything you miss sends you back to that section.</p>' +
+        Q.items.map(function (q, n) {
+          var r = res[q.id];
+          return '<div class="tc-q"><div class="stem">' + (n + 1) + '. ' + esc(q.stem) + '</div>' + choiceList('tc-q-' + n, q, Q.resp[q.id], !!R) +
+            (r ? '<p class="' + (r.correct ? 'tc-ok' : 'tc-bad') + '">' + (r.correct ? 'Correct' : 'It was “' + esc(r.heading) + '”. ') + (r.correct ? '' : '<button class="os-btn" onclick="TC.reteach(\'' + esc(r.sectionId) + '\')">Re-read that section</button>') + '</p>' : '') + '</div>';
+        }).join('') +
+        (R ? '<div class="tc-q"><b class="' + (R.passed ? 'tc-ok' : 'tc-bad') + '">Score ' + R.correct + ' / ' + R.total + ' (' + Math.round(R.score * 100) + '%) · ' + (R.passed ? 'passed: next lesson unlocked' : 'not yet: review the missed sections, then retake') + '</b>' +
+            '<div class="tc-nav">' + (R.passed ? '<button class="os-btn primary" onclick="TC.go(1)">Recap</button>' : '<button class="os-btn primary" onclick="TC.retake()">Retake with new questions</button>') + '</div></div>'
+          : '<button class="os-btn primary" onclick="TC.submit()">Submit quiz</button>');
+    }
+    function recap(L) {
+      var next = L.number + 1;
+      return '<h2>Recap · Lesson ' + L.number + '</h2><ul>' + L.sections.map(function (s) {
+        var first = (s.paras[0] || ((s.callouts[0] || {}).paras || [])[0] || '').split(/(?<=[.!?])\s/)[0];
+        return '<li><b>' + esc(s.heading) + '.</b> ' + esc(first) + '</li>'; }).join('') + '</ul>' +
+        ((L.mastery || []).length ? '<h3 style="font-size:17px">Can you answer these from memory? (your notes\' mastery check)</h3><ol>' + L.mastery.map(function (m) { return '<li>' + esc(m.q) + '</li>'; }).join('') + '</ol>' : '') +
+        '<div class="tc-nav"><button class="os-btn" onclick="TC.map()">Course map</button><button class="os-btn primary" onclick="TC.open(' + next + ')">Next lesson</button></div>';
+    }
+
+    var TC = window.TC = {
+      render: function () { var S = st(); return S.view === 'lesson' && S.number ? lessonView() : mapView(); },
+      map: function () { st().view = 'map'; OS.invalidate('tutor.course'); paint(); },
+      open: function (n, step) {
+        var S = st();
+        S.view = 'lesson'; S.number = n; S.answered = {}; S.checks = {}; S.faded = {}; S.quiz = null; S.attempt = 0; S.t0 = Date.now();
+        var C = (OS.state['tutor.course' + JSON.stringify({ topicId: 'sta301' })] || {}).data, l = C && C.lessons.filter(function (x) { return x.number === n; })[0];
+        S.step = step || (l && l.status !== 'done' && l.step) || 'goals';
+        paint(); window.scrollTo(0, 0);
+      },
+      go: function (d) {
+        var S = st(), L = (OS.state['tutor.courseLesson' + JSON.stringify({ number: S.number })] || {}).data;
+        if (!L) return;
+        var list = steps(L), i = Math.max(0, list.indexOf(S.step)) + d;
+        S.step = list[Math.max(0, Math.min(list.length - 1, i))];
+        OS.call('tutor.courseProgress', { number: S.number, step: S.step, timeMs: Date.now() - (S.t0 || Date.now()) }).catch(function () { /* progress is best effort */ });
+        paint(); window.scrollTo(0, 0);
+      },
+      check: function (sid, cid) {
+        var pick = document.querySelector('input[name="tc-chk"]:checked');
+        if (!pick) return alert('Pick an answer first.');
+        OS.call('tutor.courseCheck', { checkId: cid, response: pick.value }).then(function (r) {
+          var S = st(); S.checks[sid] = { picked: pick.value, correct: r.correct, feedback: r.feedback, explanation: r.explanation };
+          if (r.correct) S.answered[sid] = true; paint();
+        }).catch(function (e) { alert(e.message || e); });
+      },
+      faded: function (sid, type) {
+        var v = type === 'choice' ? (document.querySelector('input[name="tc-f-' + sid + '"]:checked') || {}).value : document.getElementById('os-f-tc-f-' + sid).value.trim();
+        if (v == null || v === '') return alert('Enter your answer.');
+        OS.call('tutor.checkFaded', { topicId: 'sta301', skillId: sid, response: { value: type === 'choice' ? v : +v } }).then(function (r) {
+          st().faded[sid] = { value: v, correct: r.correct, feedback: r.feedback || (r.correct ? 'Correct.' : 'Not yet: compare with the worked example.') }; paint();
+        }).catch(function (e) { alert(e.message || e); });
+      },
+      submit: function () {
+        var S = st(), Q = S.quiz, resp = {};
+        Q.items.forEach(function (q, n) { var p = document.querySelector('input[name="tc-q-' + n + '"]:checked'); if (p) resp[q.id] = p.value; });
+        if (Object.keys(resp).length < Q.items.length && !confirm('Some questions are unanswered and will count as wrong. Submit anyway?')) return;
+        Q.resp = resp;
+        Q.items.forEach(function (q) { if (!(q.id in resp)) resp[q.id] = ''; });
+        OS.call('tutor.courseQuizGrade', { number: S.number, responses: resp }).then(function (r) {
+          Q.result = r; paint();
+          OS.call('tutor.courseProgress', { number: S.number, quizScore: r.score, step: r.passed ? 'recap' : 'quiz' }).then(function () { OS.invalidate('tutor.course'); });
+        }).catch(function (e) { alert(e.message || e); });
+      },
+      retake: function () { var S = st(); S.attempt = (S.attempt || 0) + 1; S.quiz = null; paint(); window.scrollTo(0, 0); },
+      reteach: function (sid) {
+        var S = st(), L = (OS.state['tutor.courseLesson' + JSON.stringify({ number: S.number })] || {}).data;
+        var k = L.sections.map(function (s) { return s.id; }).indexOf(sid);
+        if (k >= 0) { S.step = 's' + k; delete S.checks[sid]; delete S.answered[sid]; S.quiz = null; S.attempt = (S.attempt || 0) + 1; paint(); window.scrollTo(0, 0); }
+      }
+    };
+    if (window.OS && OS.command) OS.command({ id: 'tutor.course', title: 'Continue my STA301 course (next lesson)', group: 'Actions', keywords: 'learn lesson study course sta301', level: 'read',
+      run: function () { location.hash = '#/os/tutor/learn'; st().view = 'map'; } });
+  })();
+</script>
+
+<style>
   /* Tutor pages (Module 8, claude1 2026-12-07) */
   .tu-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 14px; }
   .tu-tabs a { padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); border: 1px solid transparent; }
@@ -6785,7 +7003,7 @@ var TS = (function () {
 
     OS.register({ id: 'tutor', name: 'Tutor', order: 7, render: function (sub) {
       var body = sub === 'practice' ? practiceView(OS.state.tuS && OS.state.tuS.mode === 'diagnostic' ? 'diagnostic' : OS.state.tuS && OS.state.tuS.mode === 'learn' ? 'learn' : 'practice')
-        : sub === 'review' ? practiceView('review') : sub === 'weak' ? weakView() : sub === 'learn' ? learnView() : sub === 'exam' ? examView() : sub === 'ask' ? askView() : sub === 'explain' ? explainView()
+        : sub === 'review' ? practiceView('review') : sub === 'weak' ? weakView() : sub === 'learn' ? (window.TC ? TC.render() : learnView()) : sub === 'exam' ? examView() : sub === 'ask' ? askView() : sub === 'explain' ? explainView()
         : sub === 'rlab' ? TU_RLAB_UI.render() : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView() : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
       return tabs(sub) + body;
     } });
