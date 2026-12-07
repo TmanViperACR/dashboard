@@ -6640,6 +6640,135 @@ var TS = (function () {
 </script>
 
 <style>
+  .tup-controls { display:flex; align-items:center; flex-wrap:wrap; gap:10px 18px; margin-bottom:16px; }
+  .tup-controls label { display:inline-flex; align-items:center; gap:8px; min-height:44px; }
+  .tup-controls input { width:auto; margin:0; accent-color:var(--blue); }
+  .tup-controls button, .tup-controls select { min-height:44px; }
+  .tup-controls button:focus-visible, .tup-controls select:focus-visible, .tup-controls input:focus-visible {
+    outline:2px solid var(--blue); outline-offset:3px;
+  }
+  .tup-controls button:disabled { opacity:.55; cursor:default; }
+  .tup-paper {
+    --ink:#16262c; --rule:#b0c5ca; --accent:#185464; --subtle:#3f5963; --code:#edf4f5;
+    box-sizing:border-box; max-width:216mm; margin:0 auto 16px; padding:clamp(14px,4vw,32px);
+    background:#fff; color:var(--ink); border-radius:8px;
+    font:13px/1.36 Arial,sans-serif; overflow-wrap:anywhere;
+  }
+  .tup-paper h2, .tup-paper h3, .tup-paper h4, .tup-paper p, .tup-paper pre { margin:0; color:inherit; }
+  .tup-paper header { display:flex; justify-content:space-between; align-items:baseline; gap:8px; padding-bottom:.55em; margin-bottom:.7em; border-bottom:2px solid var(--accent); }
+  .tup-paper h2 { font:700 1.85em/1.1 Georgia,serif; }
+  .tup-paper header span { color:var(--subtle); white-space:nowrap; }
+  .tup-columns { columns:2; column-gap:1.45em; column-rule:1px solid var(--rule); }
+  .tup-heading { break-after:avoid; break-inside:avoid; margin:0 0 .45em; }
+  .tup-paper h3 { font:700 1.28em/1.16 Georgia,serif; color:var(--accent); }
+  .tup-paper h4 { font-size:1em; line-height:1.18; }
+  .tup-block { break-inside:avoid; margin:0 0 .74em; }
+  .tup-block p { margin:.13em 0; }
+  .tup-paper .tup-cite { color:var(--subtle); display:block; font-size:.85em; line-height:1.2; }
+  .tup-paper pre { background:var(--code); padding:.35em .5em; border-left:2px solid var(--rule); white-space:pre-wrap; font: .88em/1.24 Consolas,monospace; }
+  @media screen and (max-width:630px) { .tup-columns { columns:1; } }
+  @media print {
+    @page tup-a4 { size:A4 portrait; margin:9mm; }
+    @page tup-letter { size:Letter portrait; margin:9mm; }
+    html:has(#tup-document), body:has(#tup-document), body:has(#tup-document) main {
+      background:white !important; display:block !important; width:auto !important; min-width:0 !important;
+      max-width:none !important; margin:0 !important; padding:0 !important;
+    }
+    body:has(#tup-document)::before,
+    body:has(#tup-document) > :not(main),
+    main:has(#tup-document) > :not(#app),
+    #app:has(#tup-document) > :not(#view),
+    #view:has(#tup-document) > :not(#os-body),
+    #os-body:has(#tup-document) > :not(#tup-document) { display:none !important; }
+    #tup-document[data-paper="A4"] { page:tup-a4; }
+    #tup-document[data-paper="Letter"] { page:tup-letter; }
+    .tup-paper {
+      width:auto; max-width:none; padding:0; margin:0; border-radius:0; color:#18252a;
+      font-size:10pt; line-height:1.23; orphans:2; widows:2;
+    }
+    .tup-paper + .tup-paper { break-before:page; }
+    #tup-document[data-edition="2"] .tup-paper { font-size:8.5pt; line-height:1.2; }
+    #tup-document[data-edition="4"] .tup-paper { font-size:9.5pt; }
+  }
+</style>
+<script>
+  (function () {
+    function cite(c) {
+      return '<small class="tup-cite">' + esc(c.title) + ', p. ' + esc(c.page) + '</small>';
+    }
+    function block(title,body) {
+      return '<section class="tup-block">' + (title ? '<h4>' + esc(title) + '</h4>' : '') + body + '</section>';
+    }
+    function note(label,n) {
+      return n ? '<p>' + (label ? '<b>' + label + '</b> ' : '') + esc(n.text) + '</p>' : '';
+    }
+    function lesson(row) {
+      var citations = [row.concept,row.worked,row.mistake,row.intuition,row.check].filter(Boolean)
+        .map(function (n) { return n.citation; }).filter(function (c,i,all) {
+          return i === all.findIndex(function (entry) { return entry.title === c.title && entry.page === c.page; });
+        });
+      return block(row.unit + ' · ' + row.name,
+        note('',row.concept) + (row.formula ? '<p><b>' + esc(row.formula) + '</b></p>' : '') +
+        note('Why it works',row.intuition) + note('Example',row.worked) +
+        note('Watch for',row.mistake) + note('Remember',row.check) + citations.map(cite).join(''));
+    }
+    function section(s) {
+      var heading = '<div class="tup-heading"><h3>' + esc(s.title) + '</h3></div>';
+      if (s.kind === 'heading') return heading;
+      if (s.kind === 'lessons') return heading + s.rows.map(lesson).join('');
+      if (s.kind === 'weak') return heading + (s.rows.length ? s.rows.map(function (r) {
+        return block(r.name + ' · ' + Math.round(r.mastery * 100) + '% mastery',r.mistakes.map(function (m,i) {
+          return '<p><b>' + esc(m.code.replace(/[-_]/g,' ')) + '</b> ×' + esc(m.count) +
+            (!i && m.feedback ? ' · ' + esc(m.feedback) : '') + '</p>';
+        }).join(''));
+      }).join('') : block('', '<p>No classified mistakes in your practice history yet.</p>'));
+      if (s.kind === 'flow') return heading + s.rows.map(function (r) {
+        return block(r[0],'<p>' + esc(r[1]) + '</p>');
+      }).join('');
+      if (s.kind === 'excerpt') return block('',heading + '<p>“' + esc(s.excerpt.text) + '”</p>' + cite(s.excerpt.citation));
+      return block(s.title,'<p>' + esc(s.text) + '</p><pre><code>' + esc(s.code) + '</code></pre>');
+    }
+    function preview(doc,paper) {
+      return '<div id="tup-document" data-paper="' + paper + '" data-edition="' + doc.pages.length + '">' +
+        doc.pages.map(function (page,i) {
+          return '<article class="tup-paper" aria-label="Page ' + (i + 1) + '"><header><h2>' + esc(doc.title) + '</h2>' +
+            '<span>' + (i + 1) + ' / ' + doc.pages.length + '</span></header><div class="tup-columns">' +
+            page.sections.map(section).join('') + '</div></article>';
+        }).join('') + '</div>';
+    }
+    function render() {
+      var prefs = OS.state.tupPrefs || (OS.state.tupPrefs = {pages:4,weakFirst:false,paper:'Letter'});
+      var st = OS.load('tutor.printNotes',{topicId:'sta301',pages:prefs.pages,weakFirst:prefs.weakFirst});
+      function option(value,selected) {
+        return '<option' + (value === selected ? ' selected' : '') + '>' + value + '</option>';
+      }
+      return '<div class="tup-controls"><label><span id="tup-pages-label">Pages</span> <select aria-labelledby="tup-pages-label" class="sel" data-pref="pages">' +
+        [2,4,8].map(function (n) { return option(n,prefs.pages); }).join('') +
+        '</select></label><label><span id="tup-paper-label">Paper</span> <select aria-labelledby="tup-paper-label" class="sel" data-pref="paper">' +
+        ['Letter','A4'].map(function (p) { return option(p,prefs.paper); }).join('') +
+        '</select></label><label><input type="checkbox" data-pref="weakFirst"' + (prefs.weakFirst ? ' checked' : '') +
+        '> My weak spots first</label><button type="button" class="os-btn" data-tup-print' +
+        (st.data ? '' : ' disabled') + '>Print</button></div>' +
+        (st.loading && !st.data ? '<p role="status">Building your exam notes…</p>' :
+          OS.ui.view(st,function (doc) { return preview(doc,prefs.paper); }));
+    }
+    OS.register({id:'tutor-print',name:'Exam notes',order:7.1,render:render,mount:function (root) {
+      root.querySelectorAll('[data-pref]').forEach(function (input) {
+        input.onchange = function () {
+          var key = input.dataset.pref;
+          OS.state.tupPrefs[key] = key === 'weakFirst' ? input.checked : key === 'pages' ? Number(input.value) : input.value;
+          OS.rerender();
+          var next = document.querySelector('[data-pref="' + key + '"]');
+          if (next) next.focus();
+        };
+      });
+      var print = root.querySelector('[data-tup-print]');
+      print.onclick = function () { window.print(); };
+    }});
+  })();
+</script>
+
+<style>
   /* Personal OS overview (claude1 2026-12-07): customizable widgets fed by each module's read functions */
   .ov-w { display: grid; gap: 6px; align-content: start; }
   .ov-it { display: flex; gap: 10px; justify-content: space-between; align-items: baseline; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
