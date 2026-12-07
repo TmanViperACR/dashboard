@@ -2936,12 +2936,35 @@ var TradeJournal=(function () {
   function label(fill) {
     return fill.side.toUpperCase()+' '+fill.qty+' '+(fill.contract||fill.ticker)+' at $'+fill.price;
   }
+  function renderDecisions(decisions) {
+    if (!decisions.length) return '';
+    var reviewable=decisions.filter(function (d) { return d.pnl!=null && d.reviewable; });
+    var options=reviewable.map(function (d) {
+      return '<option value="'+esc(d.decisionId)+'">'+esc(d.title)+'</option>';
+    }).join('');
+    return '<h2>Linked decisions</h2><p>Gross realized P&L uses offsetting linked fills for each stock or option contract, before fees.</p>'+
+      '<div class="os-tbl-wrap" tabindex="0" role="region" aria-label="Linked trading decisions"><table class="os-tbl">'+
+      '<thead><tr><th scope="col">Decision</th><th scope="col">Gross realized P&L</th><th scope="col">Decision quality</th><th scope="col">Outcome quality</th></tr></thead><tbody>'+
+      decisions.map(function (d) {
+        var pnl=d.pnl==null ? (d.ambiguous ? 'Identical receipts' : 'Unavailable · check linked fills') :
+          new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(d.pnl);
+        return '<tr><th scope="row"><a href="'+esc(decisionUrl(d.decisionId))+'">'+esc(d.title)+'</a></th><td>'+esc(pnl)+
+          '</td><td>'+esc(d.decisionQuality || 'Pending review')+'</td><td>'+esc(d.outcomeQuality || 'Pending review')+'</td></tr>';
+      }).join('')+'</tbody></table></div>'+
+      (options ? '<form class="os-form tj-form" id="tj-review" onsubmit="event.preventDefault();TradeJournal.submit(this,\'trades.review\')">'+
+        '<label>Decision to review<select name="decisionId" required><option value="">Choose a decision</option>'+options+'</select></label>'+
+        '<label>Decision quality<select name="decisionQuality" required><option value="">Rate the process</option><option>Good</option><option>Poor</option></select></label>'+
+        '<label>Outcome quality<select name="outcomeQuality" required><option value="">Rate the result</option><option>Good</option><option>Poor</option></select></label>'+
+        '<label>Did the expected outcome occur?<select name="expectedOccurred" required><option value="">Choose an answer</option>'+
+        '<option>Yes</option><option>No</option><option>Partially</option><option>Unknown</option></select></label>'+
+        '<button class="os-btn primary" type="submit">Record outcome review</button><div class="os-err" aria-live="polite"></div></form>' : '');
+  }
   function render(data) {
     if (!data.fills.length) return OS.ui.empty('Robinhood fill receipts will appear after the next successful portfolio sync.');
     var available=data.fills.filter(function (f) { return !f.decisionId && !f.ambiguous; });
     var form='';
     if (available.length && data.decisions.length) {
-      form='<form class="os-form tj-form" id="tj-link" onsubmit="event.preventDefault();TradeJournal.link(this)">'+
+      form='<form class="os-form tj-form" id="tj-link" onsubmit="event.preventDefault();TradeJournal.submit(this,\'trades.link\')">'+
         '<label>Fill<select name="fillId" required><option value="">Choose a fill</option>'+
         available.map(function (f) { return '<option value="'+esc(f.fillId)+'">'+esc(OS.ui.when(f.at)+' · '+label(f))+'</option>'; }).join('')+
         '</select></label><label>Decision<select name="decisionId" required><option value="">Choose a journal entry</option>'+
@@ -2951,7 +2974,7 @@ var TradeJournal=(function () {
       form='<p><a href="#/os/decisions/journal">Record a decision</a> to link it to a fill.</p>';
     }
     return '<p>Link a recent Robinhood fill to the decision behind the trade. Linked receipts stay in this journal after the recent history rolls over.</p>'+
-      form+'<div class="os-tbl-wrap" tabindex="0" role="region" aria-label="Robinhood fill receipts"><table class="os-tbl">'+
+      renderDecisions(data.linkedDecisions)+form+'<div class="os-tbl-wrap" tabindex="0" role="region" aria-label="Robinhood fill receipts"><table class="os-tbl">'+
       '<thead><tr><th scope="col">Received</th><th scope="col">Fill</th><th scope="col">Decision</th></tr></thead><tbody>'+
       data.fills.map(function (fill) {
         var decision=fill.decisionId?'<a href="'+esc(decisionUrl(fill.decisionId))+'">'+esc(fill.decisionTitle)+'</a>':
@@ -2959,22 +2982,23 @@ var TradeJournal=(function () {
         return '<tr><td>'+esc(OS.ui.when(fill.at))+'</td><td>'+esc(label(fill))+'</td><td>'+decision+'</td></tr>';
       }).join('')+'</tbody></table></div>';
   }
-  function link(form) {
+  function submit(form, method) {
     var button=form.querySelector('button'), error=form.querySelector('[aria-live]'), args=OS.ui.read(form.id);
     button.disabled=true;
     error.textContent='';
-    return OS.call('trades.link',args).then(function () {
+    return OS.call(method,args).then(function () {
       OS.invalidate('trades.');
+      if (method==='trades.review') OS.invalidate('decisions.');
       OS.rerender();
     }).catch(function (e) {
       button.disabled=false;
-      error.textContent=e && e.message || 'The link could not be saved.';
+      error.textContent=e && e.message || 'The change could not be saved.';
     });
   }
   OS.register({id:'trades',name:'Trading Journal',order:71,render:function(){
     return OS.ui.view(OS.load('trades.journal'),render);
   }});
-  return {link:link};
+  return {submit:submit};
 }());
 </script>
 
@@ -3957,11 +3981,25 @@ var TS = (function () {
   }
   function item(stem, givens, answer, steps, mistakes, visual, skills) {
     var result = typeof answer === 'number' ? number(answer) : answer;
-    return { stem: stem + (result.type === 'number' ? ' Round to four decimals if needed.' : ''), givens: givens,
-      answer: result, steps: steps, misconceptions: mistakes.filter(function (m) {
-        return result.type === 'number' ? finite(m.answer) && Math.abs(m.answer - result.value) > result.tolerance :
-          result.choices.some(function (c) { return c.id === m.answer && c.id !== result.id; });
-      }), graph: visual || null, relatedSkills: skills || [] };
+    var params = {}, misconceptions = [], numeric = result.type === 'number';
+    ['mode', 'right', 'tail', 'nullValue', 'requested', 'endpoint', 'interval', 'reject', 'method', 'target'].forEach(function (key) {
+      if (Object.prototype.hasOwnProperty.call(givens, key)) {
+        params[key] = givens[key];
+        delete givens[key];
+      }
+    });
+    mistakes.forEach(function (m) {
+      var valid = numeric ? finite(m.answer) && Math.abs(m.answer - result.value) > result.tolerance :
+        result.choices.some(function (c) { return c.id === m.answer && c.id !== result.id; });
+      if (!valid) return;
+      var duplicate = misconceptions.find(function (prior) {
+        return numeric ? Math.abs(prior.answer - m.answer) <= result.tolerance : prior.answer === m.answer;
+      });
+      if (duplicate) duplicate.feedback += ' ' + m.feedback;
+      else misconceptions.push(m);
+    });
+    return { stem: stem + (numeric ? ' Round to four decimals if needed.' : ''), givens: givens, params: params,
+      answer: result, steps: steps, misconceptions: misconceptions, graph: visual || null, relatedSkills: skills || [] };
   }
   function responseNumber(x) {
     if (finite(x)) return x;
@@ -4074,9 +4112,9 @@ var TS = (function () {
     if (mode === 'between') work.push(step('Find z at the upper endpoint.', (b - mu) / sd, 'Standardize the second endpoint using the same mean and SD.'));
     work.push(step('Find the requested probability.', answer, mode === 'above' ? 'Subtract Φ(z) from 1.' :
       mode === 'between' ? 'Subtract the lower endpoint’s left-tail area from the upper endpoint’s left-tail area.' : 'Read the standard normal CDF at z.'));
-    return item(stem, { mu: mu, sigma: sd, lower: a, upper: mode === 'between' ? b : null, mode: mode }, answer, work,
+    return item(stem, mode === 'between' ? { mu:mu, sigma:sd, lower:a, upper:b, mode:mode } : { mu:mu, sigma:sd, cutoff:a, mode:mode }, answer, work,
       [wrong(1 - answer, 'opposite-tail', 'Shade only the area requested in the probability statement.'),
-        wrong(mode === 'between' ? upper : lower, 'used-one-endpoint', 'Use the requested interval and account for both boundaries when relevant.'),
+        wrong(mode === 'between' ? upper : answer, 'used-one-endpoint', 'Subtract the two endpoint CDFs to find the interval probability.'),
         wrong(z,'standard-score-not-area','A z-score locates a boundary. Use the normal CDF for a probability.')],
       graph('normal', { mu: mu, sigma: sd }, mode === 'between' ? [[a, b]] : mode === 'above' ? [[a, null]] : [[null, a]],
         mode === 'between' ? [mark(a, 'lower'), mark(b, 'upper')] : [mark(a, 'cutoff')]), ['z-score']);
@@ -4145,7 +4183,7 @@ var TS = (function () {
     if (mode === 'bayes') {
       var prior = r(4, 16)/100, sensitivity = r(82, 97)/100, falsePositive = r(5, 18)/100;
       var trueMass = sensitivity*prior, totalPositive = trueMass+falsePositive*(1-prior), posterior = trueMass/totalPositive;
-      return item('A condition affects ' + display(prior*100) + '% of people. A test is positive in ' + display(sensitivity*100) +
+      return item('The condition is present in ' + display(prior*100) + '% of the population. The test is positive in ' + display(sensitivity*100) +
         '% of those with the condition and ' + display(falsePositive*100) + '% of those without it. What is P(condition | positive)?',
         { prior:prior,sensitivity:sensitivity,falsePositiveRate:falsePositive }, posterior,
         [step('Find the joint true-positive probability.', trueMass, 'Multiply P(condition) by P(positive | condition).'),
@@ -4364,7 +4402,7 @@ var TS = (function () {
     var df=d>2?r(6,25):null, side=eventSide(r,d), stat=(r(0,1)?1:-1)*r(7,32)/10;
     var p=tailProbability(stat,side,df), kind=df==null?'z':'t';
     return item('The test statistic is '+kind+' = '+display(stat)+(df==null?' under a standard normal null': ' with '+df+' degrees of freedom')+
-      '. The alternative is '+side+'. Find the p-value.',{statistic:stat,df:df,tail:side},p,tailSteps(stat,side,df,p),
+      '. Use a '+(side==='two-sided'?side:side+'-tailed')+' alternative. Find the p-value.',{statistic:stat,df:df,tail:side},p,tailSteps(stat,side,df,p),
       [wrong(tailProbability(-stat,side==='two-sided'?'left':side,df),'wrong-alternative-tail','Use the tail in the alternative hypothesis.'),
         wrong(stat,'statistic-not-probability','The statistic is a location on the horizontal axis. The p-value is an area.'),
         wrong(side==='two-sided'?p/2:Math.min(1,2*tailProbability(stat,side,df)),'unnecessary-tail-factor','Double the smaller tail only for a two-sided test.')],
@@ -4502,7 +4540,7 @@ var TS = (function () {
         var margin=critical*se, endpoint=sign===1?'upper':'lower';
         g.level=level;g.endpoint=endpoint;
         if(response){g.x=xValue;g.interval=individual?'prediction':'mean-response';}
-        problem='Find the '+endpoint+' endpoint of the '+display(100*level)+'% '+
+        problem='Find the '+endpoint+' endpoint of the '+display(100*level)+'% two-sided '+
           (response?(individual?'prediction interval for one new response':'confidence interval for the mean response')+' at x = '+xValue+'.':
             'confidence interval for the population slope.');
         answer=center+sign*margin;
@@ -4560,7 +4598,7 @@ var TS = (function () {
     groups.forEach(function(group,i){between+=group.length*Math.pow(means[i]-xg,2);within+=squares(group,means[i]);});
     var d1=groups.length-1,d2=all.length-groups.length, mb=between/d1, mw=within/d2, statistic=mb/mw;
     var p=fProbability(statistic,d1,d2,true), wantF=d<=2;
-    return item('Independent groups are approximately normal with a common population variance. Samples: '+
+    return item('The independent group samples come from approximately normal populations with a common variance. Samples: '+
       groups.map(function(g,i){return 'group '+(i+1)+' ['+values(g)+']';}).join(', ')+
       '. In one-way ANOVA, calculate the '+(wantF?'F statistic.':'p-value for equal means.'),
       {groups:groups,requested:wantF?'F':'p-value'},wantF?statistic:p,
@@ -4580,51 +4618,115 @@ var TS = (function () {
         ['Within groups',within,d2,mw,'—','—'],['Total',between+within,d1+d2,'—','—','—']]));
   }
 
+  var contexts = {
+    measurement: [
+      'A rowing coach measures 250-meter split times in seconds.',
+      'A clinic records the number of minutes from check-in to triage.',
+      'A distributor records order packing time in seconds.',
+      'A transport survey measures one-way commute times in minutes.'
+    ],
+    indicator: [
+      'For a basketball team, a success means a made free throw.',
+      'For a clinic, a success means a patient attends a scheduled follow-up.',
+      'For an online store, a success means an eligible shopper completes checkout.',
+      'For a voter survey, a success means a respondent supports the proposed measure.'
+    ],
+    events: [
+      'Among team members, A means attended extra practice and B means played in the next match.',
+      'Among patients, A means attended screening and B means booked a follow-up.',
+      'Among shoppers, A means used a discount code and B means bought a second item.',
+      'Among survey respondents, A means commutes by transit and B means works outside the city center.'
+    ],
+    bayes: [
+      'A team evaluates an injury-risk screen. The condition is an overuse injury, and a positive is a flagged athlete.',
+      'A clinic evaluates a screening test. The condition is anemia, and a positive is a result that flags anemia.',
+      'A retailer evaluates an identity check for customer accounts. The condition is confirmed identity theft, and a positive is a fraud alert.',
+      'A survey team checks whether a self-report can identify housing insecurity. The condition is verified housing insecurity, and a positive is a report of instability.'
+    ],
+    count: [
+      'X is the number of saves by a goalkeeper in a match.',
+      'X is the number of walk-in patients arriving during the first hour of a clinic shift.',
+      'X is the number of returns received per shift by a shop.',
+      'X is the number of public meetings a resident attends per year.'
+    ],
+    combine: [
+      'A team computes a training score W from offensive drills passed (X) and fouls in scrimmage (Y).',
+      'A clinic computes an adherence score W from doses taken (X) and missed check-ins (Y).',
+      'A warehouse computes a shift performance score W from orders completed (X) and items returned for rework (Y).',
+      'A community group computes a participation score W from volunteer hours (X) and missed commitments (Y).'
+    ],
+    paired: [
+      'A coach compares sprint times in seconds for the same athletes before and after training.',
+      'A trial measures systolic blood pressure in mm Hg for the same participants before and after treatment.',
+      'A distribution center measures packing time in seconds for the same workers before and after a workflow update.',
+      'A transport survey compares the same commuters’ travel times in minutes before and after a bus network change.'
+    ],
+    categories: [
+      'A sports league studies categorical fan preferences from a survey.',
+      'A public health team studies which types of appointments patients book.',
+      'A retailer studies customer choices among delivery options.',
+      'A city studies residents’ preferred commute modes.'
+    ],
+    regression: [
+      'For each player, x is weekly training time in hours and y is the change in drill score in points.',
+      'For each patient, x is treatment duration in weeks and y is the change in blood pressure in mm Hg.',
+      'For each store, x is advertising spend in thousands of dollars and y is the percentage-point change in conversion.',
+      'For each neighborhood, x is distance from downtown in kilometers and y is the percentage-point change in transit use.'
+    ],
+    anova: [
+      'A training study compares sprint times in seconds across different coaching programs.',
+      'A clinical study compares waiting times in minutes across clinic sites.',
+      'A factory study compares assembly times in minutes across workstations.',
+      'An education study compares test scores in points across tutoring programs.'
+    ]
+  };
   var skills = [];
   var generators = Object.create(null);
-  function skill(id, name, unit, prereqs, description, generate) {
+  var contextBySkill = Object.create(null);
+  function skill(id, name, unit, prereqs, description, generate, context) {
     skills.push({id:id,name:name,unit:unit,prereqs:prereqs,examWeight:0,description:description});
     generators[id]=generate;
+    contextBySkill[id]=contexts[context || 'measurement'];
   }
   skill('descriptive','Descriptive statistics','Descriptive statistics',[],'Calculate center and sample spread.',descriptive);
   skill('z-score','Standard scores','Descriptive statistics',['descriptive'],'Express distances from a mean in standard deviation units.',zScore);
-  skill('probability-rules','Probability rules','Probability',[],'Count complements, intersections and inclusive unions.',function(r,d){return probabilityProblem(r,d,'rules');});
-  skill('conditional-probability','Conditional probability','Probability',['probability-rules'],'Restrict the sample space to the conditioning event.',function(r,d){return probabilityProblem(r,d,'conditional');});
-  skill('bayes','Bayes’ rule','Probability',['conditional-probability'],'Combine base rates and conditional probabilities to reverse conditioning.',function(r,d){return probabilityProblem(r,d,'bayes');});
+  skill('probability-rules','Probability rules','Probability',[],'Count complements, intersections and inclusive unions.',function(r,d){return probabilityProblem(r,d,'rules');}, 'events');
+  skill('conditional-probability','Conditional probability','Probability',['probability-rules'],'Restrict the sample space to the conditioning event.',function(r,d){return probabilityProblem(r,d,'conditional');}, 'events');
+  skill('bayes','Bayes’ rule','Probability',['conditional-probability'],'Combine base rates and conditional probabilities to reverse conditioning.',function(r,d){return probabilityProblem(r,d,'bayes');}, 'bayes');
   skill('normal-probability','Normal probabilities','Distributions',['z-score'],'Find areas below, above and between normal observations.',function(r,d){return normalProblem(r,d,false);});
   skill('normal-quantile','Normal quantiles','Distributions',['normal-probability'],'Convert a left-tail percentile into original units.',function(r,d){return normalProblem(r,d,true);});
-  skill('binomial-pmf','Binomial probability mass','Distributions',['probability-rules'],'Compute the probability of exactly k successes.',function(r,d){return binomial(r,d,'pmf');});
-  skill('binomial-cdf','Cumulative binomial probabilities','Distributions',['binomial-pmf'],'Compute included tails and use complements correctly.',function(r,d){return binomial(r,d,'cdf');});
-  skill('binomial-normal','Normal approximation to binomial','Distributions',['normal-probability','binomial-cdf'],'Apply the half-count continuity correction.',function(r,d){return binomial(r,d,'approx');});
-  skill('discrete-random-variables','Discrete random variables','Distributions',['probability-rules'],'Find a probability-weighted mean and variance.',discreteVariable);
-  skill('linear-combinations','Linear combinations of random variables','Distributions',['discrete-random-variables'],'Combine means, variances and covariance using signed coefficients.',linearCombination);
+  skill('binomial-pmf','Binomial probability mass','Distributions',['probability-rules'],'Compute the probability of exactly k successes.',function(r,d){return binomial(r,d,'pmf');}, 'indicator');
+  skill('binomial-cdf','Cumulative binomial probabilities','Distributions',['binomial-pmf'],'Compute included tails and use complements correctly.',function(r,d){return binomial(r,d,'cdf');}, 'indicator');
+  skill('binomial-normal','Normal approximation to binomial','Distributions',['normal-probability','binomial-cdf'],'Apply the half-count continuity correction.',function(r,d){return binomial(r,d,'approx');}, 'indicator');
+  skill('discrete-random-variables','Discrete random variables','Distributions',['probability-rules'],'Find a probability-weighted mean and variance.',discreteVariable, 'count');
+  skill('linear-combinations','Linear combinations of random variables','Distributions',['discrete-random-variables'],'Combine means, variances and covariance using signed coefficients.',linearCombination, 'combine');
   skill('sampling-mean','Sampling distribution of the mean','Sampling',['normal-probability'],'Calculate the sampling mean and standard error of an average.',function(r,d){return sampling(r,d,'mean');});
-  skill('sampling-proportion','Sampling distribution of a proportion','Sampling',['binomial-cdf','normal-probability'],'Use the binomial proportion’s sampling spread.',function(r,d){return sampling(r,d,'proportion');});
+  skill('sampling-proportion','Sampling distribution of a proportion','Sampling',['binomial-cdf','normal-probability'],'Use the binomial proportion’s sampling spread.',function(r,d){return sampling(r,d,'proportion');}, 'indicator');
   skill('clt','Central limit theorem','Sampling',['sampling-mean'],'Connect large independent samples to an approximately normal sample mean.',function(r,d){return sampling(r,d,'clt');});
   skill('ci-mean-z','Confidence interval for a mean with known SD','Estimation',['sampling-mean','normal-quantile'],'Construct a two-sided z interval with the known population SD.',function(r,d){return confidenceInterval(r,d,'z');});
   skill('ci-mean-t','Confidence interval for a mean with unknown SD','Estimation',['ci-mean-z'],'Use the sample SD, t critical value and n − 1 degrees of freedom.',function(r,d){return confidenceInterval(r,d,'t');});
-  skill('ci-proportion','Confidence interval for a proportion','Estimation',['sampling-proportion','normal-quantile'],'Find both bounds of a large-sample Wald interval.',function(r,d){return confidenceInterval(r,d,'prop');});
+  skill('ci-proportion','Confidence interval for a proportion','Estimation',['sampling-proportion','normal-quantile'],'Find both bounds of a large-sample Wald interval.',function(r,d){return confidenceInterval(r,d,'prop');}, 'indicator');
   skill('p-value','p-values and alternative tails','Testing',['normal-probability'],'Match the p-value calculation to the alternative and reference distribution.',pValueProblem);
   skill('test-mean-z','One-sample mean z test','Testing',['sampling-mean','p-value'],'Test a population mean when its SD is known.',function(r,d){return meanTest(r,d,'z');});
   skill('test-mean-t','One-sample mean t test','Testing',['ci-mean-t','p-value'],'Test a population mean with the SD estimated from the sample.',function(r,d){return meanTest(r,d,'t');});
   skill('test-two-mean-z','Independent two-sample mean z test','Testing',['test-mean-z'],'Compare two means with known population SDs.',function(r,d){return meanTest(r,d,'two-z');});
   skill('test-two-mean-t','Welch two-sample t test','Testing',['test-mean-t'],'Compare independent means using unpooled standard errors and Welch degrees of freedom.',function(r,d){return meanTest(r,d,'welch');});
   skill('test-two-mean-pooled-t','Pooled two-sample t test','Testing',['test-mean-t'],'Pool sample variances when a common population variance is assumed.',function(r,d){return meanTest(r,d,'pooled');});
-  skill('test-one-proportion','One-sample proportion z test','Testing',['sampling-proportion','p-value'],'Use the null proportion in the one-sample standard error.',function(r,d){return proportionTest(r,d,false);});
-  skill('test-two-proportion','Two-sample proportion z test','Testing',['test-one-proportion'],'Pool the observed proportions under equality.',function(r,d){return proportionTest(r,d,true);});
-  skill('test-paired-t','Paired t test','Testing',['test-mean-t'],'Analyze within-pair differences as a one-sample t test.',function(r,d){return meanTest(r,d,'paired');});
+  skill('test-one-proportion','One-sample proportion z test','Testing',['sampling-proportion','p-value'],'Use the null proportion in the one-sample standard error.',function(r,d){return proportionTest(r,d,false);}, 'indicator');
+  skill('test-two-proportion','Two-sample proportion z test','Testing',['test-one-proportion'],'Pool the observed proportions under equality.',function(r,d){return proportionTest(r,d,true);}, 'indicator');
+  skill('test-paired-t','Paired t test','Testing',['test-mean-t'],'Analyze within-pair differences as a one-sample t test.',function(r,d){return meanTest(r,d,'paired');}, 'paired');
   skill('type-i-ii','Type I and Type II errors','Testing',['p-value'],'Distinguish false positives from false negatives.',typeErrors);
   skill('power','Power and Type II error probability','Testing',['test-mean-z','type-i-ii'],'Find a rejection region and evaluate it under an actual alternative.',powerProblem);
-  skill('chi-square-gof','Chi-square goodness of fit','Categorical inference',['probability-rules','p-value'],'Compare observed counts with a prespecified distribution.',function(r,d){return chiSquareProblem(r,d,false);});
-  skill('chi-square-independence','Chi-square test of independence','Categorical inference',['chi-square-gof','conditional-probability'],'Compute expected counts and degrees of freedom for a contingency table.',function(r,d){return chiSquareProblem(r,d,true);});
-  skill('correlation','Pearson correlation','Regression',['descriptive'],'Measure the direction and strength of a sample linear association.',function(r,d){return regressionProblem(r,d,'correlation');});
-  skill('regression','Least-squares coefficients and r²','Regression',['correlation'],'Find the slope, intercept and explained fraction of variation.',function(r,d){return regressionProblem(r,d,'regression');});
-  skill('residual','Regression residuals','Regression',['regression'],'Compute observed minus fitted response.',function(r,d){return regressionProblem(r,d,'residual');});
-  skill('prediction','Regression prediction','Regression',['regression'],'Evaluate a fitted regression line at an input value.',function(r,d){return regressionProblem(r,d,'prediction');});
-  skill('regression-slope-test','Regression slope t test','Regression',['regression','p-value'],'Test whether the population slope is zero.',function(r,d){return regressionProblem(r,d,'slope-test');});
-  skill('regression-slope-ci','Confidence interval for a regression slope','Regression',['regression-slope-test'],'Use the fitted slope, residual variance and t critical value.',function(r,d){return regressionProblem(r,d,'slope-ci');});
-  skill('regression-response-interval','Mean response and prediction intervals','Regression',['prediction','regression-slope-ci'],'Distinguish uncertainty about a mean response from uncertainty about an individual prediction.',function(r,d){return regressionProblem(r,d,'response-interval');});
-  skill('one-way-anova','One-way ANOVA','ANOVA',['descriptive','p-value'],'Compare between-group and within-group variation with an F statistic.',anova);
+  skill('chi-square-gof','Chi-square goodness of fit','Categorical inference',['probability-rules','p-value'],'Compare observed counts with a prespecified distribution.',function(r,d){return chiSquareProblem(r,d,false);}, 'categories');
+  skill('chi-square-independence','Chi-square test of independence','Categorical inference',['chi-square-gof','conditional-probability'],'Compute expected counts and degrees of freedom for a contingency table.',function(r,d){return chiSquareProblem(r,d,true);}, 'categories');
+  skill('correlation','Pearson correlation','Regression',['descriptive'],'Measure the direction and strength of a sample linear association.',function(r,d){return regressionProblem(r,d,'correlation');}, 'regression');
+  skill('regression','Least-squares coefficients and r²','Regression',['correlation'],'Find the slope, intercept and explained fraction of variation.',function(r,d){return regressionProblem(r,d,'regression');}, 'regression');
+  skill('residual','Regression residuals','Regression',['regression'],'Compute observed minus fitted response.',function(r,d){return regressionProblem(r,d,'residual');}, 'regression');
+  skill('prediction','Regression prediction','Regression',['regression'],'Evaluate a fitted regression line at an input value.',function(r,d){return regressionProblem(r,d,'prediction');}, 'regression');
+  skill('regression-slope-test','Regression slope t test','Regression',['regression','p-value'],'Test whether the population slope is zero.',function(r,d){return regressionProblem(r,d,'slope-test');}, 'regression');
+  skill('regression-slope-ci','Confidence interval for a regression slope','Regression',['regression-slope-test'],'Use the fitted slope, residual variance and t critical value.',function(r,d){return regressionProblem(r,d,'slope-ci');}, 'regression');
+  skill('regression-response-interval','Mean response and prediction intervals','Regression',['prediction','regression-slope-ci'],'Distinguish uncertainty about a mean response from uncertainty about an individual prediction.',function(r,d){return regressionProblem(r,d,'response-interval');}, 'regression');
+  skill('one-way-anova','One-way ANOVA','ANOVA',['descriptive','p-value'],'Compare between-group and within-group variation with an F statistic.',anova, 'anova');
   // Course-specific exam weights can override these equal planning defaults.
   skills.forEach(function (s) { s.examWeight = 1 / skills.length; });
 
@@ -4633,6 +4735,8 @@ var TS = (function () {
     if (!integer(seed) || Math.abs(seed) > 9007199254740991) throw new RangeError('Seed must be a safe integer');
     if (!integer(difficulty) || difficulty < 1 || difficulty > 5) throw new RangeError('Difficulty must be an integer from 1 to 5');
     var question = generators[skillId](randomFor(seed,skillId,difficulty),difficulty);
+    var variants = contextBySkill[skillId];
+    question.stem = variants[Math.abs(seed) % variants.length] + ' ' + question.stem;
     question.id=skillId+':'+seed+':'+difficulty;
     question.skillIds=[skillId].concat(question.relatedSkills);
     delete question.relatedSkills;
