@@ -7889,8 +7889,19 @@ var TS = (function () {
         "Open Tutor → Exam and click Start exam. New STA301 sets started Dec 7–10 mix computation, interpretation, and R questions. Skill selection weighs exam coverage and forgetting risk. Review the item analysis when you finish."
       ],
       notes: [
-        "Before exam day, open the checklist below. After the exam, open Decision Journal and choose Reflect on STA301 final to save an outcome review, even while you wait for your score."
+        "Before exam day, open Exam-day checklist in Help. After the exam, open Decision Journal and choose Reflect on STA301 final to save an outcome review, even while you wait for your score."
       ]
+    },
+    {
+      id: "final-eve", title: "Your day before the final",
+      question: "How do I spend the day before the STA301 final?",
+      links: [["Tutor Home","tutor"],["Mock final","tutor/exam"],["Exam notes","tutor-print"]],
+      steps: [
+        "Start with today’s Tutor session or pick the highest-priority Weak spots. Work a problem from each skill before reading the solution.",
+        "Do one timed R exam drill or mock final. Review missed items and redo the ones you can fix in a few minutes.",
+        "Review Exam notes and open Exam-day checklist in Help. Prepare your materials and stop studying in time to sleep."
+      ],
+      notes: []
     },
     {
       id: "overview", title: "Overview",
@@ -7920,12 +7931,51 @@ var TS = (function () {
       ]
     },
     {
+      id: "sta301-course", title: "Guided STA301 course in Learn",
+      question: "How do I start or resume a guided STA301 lesson?",
+      links: [["Open Learn","tutor/learn"]],
+      steps: [
+        "Select STA301 and open Learn. The course map shows completed, open, and locked lessons. Start the suggested lesson or select an open one.",
+        "Read the goals and move through the sections in order. Answer each quick check to enable Next and use its feedback to correct your reasoning. Work through the example and try the R step where it appears.",
+        "Score at least 80% on the lesson quiz to unlock the next lesson. Review the recap before moving on. Use Skip with a test on a locked lesson to try its quiz directly.",
+        "Return to Learn and use Continue or reopen the lesson from the course map to pick up at the saved step."
+      ],
+      notes: []
+    },
+    {
+      id: "course-builder", title: "Build a course from instructions",
+      question: "How do I build a course from instructions?",
+      links: [],
+      steps: [],
+      notes: ["Coming soon. Codex2 is building this feature."]
+    },
+    {
+      id: "r-lab", title: "R lab errors and exam drill",
+      question: "How do I read an R error or practice under exam conditions?",
+      links: [["Open R lab","tutor/rlab"]],
+      steps: [
+        "Run your code in R lab. Read the error explanation and use it to identify the first thing to check. Fix that part of the code and run it again.",
+        "Once R and dplyr are ready, click Start R exam drill. Submit your code under the time limit, then answer the interpretation prompt when one appears."
+      ],
+      notes: ["The error explanations depend on the dashboard version. If the runtime fails to load, try Retry setup."]
+    },
+    {
+      id: "exam-reference", title: "Exam notes quick fixes and one-page card",
+      question: "How do I review common mistakes or print a one-page exam card?",
+      links: [["Open Exam notes","tutor-print"]],
+      steps: [
+        "When available, read the quick-fix box for common mistakes and how to correct them. Use the one-page card for a short review and use Print to make a paper copy or save a PDF."
+      ],
+      notes: []
+    },
+    {
       id: "career", title: "Career",
       question: "How do I plan a career move?",
       links: [["Open Career","career"],["Compare scenarios","career/scenario"]],
       steps: [
         "Click Add target to enter a role and its required or preferred skills. Compare targets under Pathways.",
         "Add evidence in the Skill tree or select relevant records under Import activity.",
+        "When job-posting extraction is available in Career, paste a posting and review the extracted requirements before using them in a target.",
         "Add a milestone and check Roadmap for next steps. Use Scenarios to compare time and priorities."
       ],
       notes: [
@@ -7945,6 +7995,25 @@ var TS = (function () {
         "Automation uses saved workflow versions and input from manual runs, schedules, events, or signed webhooks. Local task workflows work without a key. AI drafts and AI steps use ANTHROPIC_KEY. Connected steps can require an integration credential. Review what data a step sends before activating it.",
         "Scheduled jobs depend on a dashboard poll or the existing VM push. They may wait when both are inactive."
       ]
+    },
+    {
+      id: "exam-automation", title: "Exam-morning and post-exam automations",
+      question: "How do I use the exam automations?",
+      links: [["Open Automation","automation"],["Open Decision Journal","decisions"]],
+      steps: [
+        "When the exam-morning and post-exam workflows appear in Automation, review the schedule and actions and run a Dry run before requesting activation. Check execution history for the run result.",
+        "On exam morning, use the reminder alongside the exam-day checklist. After the exam, use Reflect on STA301 final in Decision Journal to record what happened and what you would change. You can reflect before your score arrives."
+      ],
+      notes: []
+    },
+    {
+      id: "theme", title: "Light and dark mode",
+      question: "How do I change the dashboard theme?",
+      links: [],
+      steps: [
+        "Press Ctrl+K, or ⌘K on Mac, search for Switch light / dark theme, and select it. Your browser remembers the choice. Until you pick a theme, the dashboard follows your device setting."
+      ],
+      notes: []
     },
     {
       id: "research", title: "Research Lab",
@@ -8035,8 +8104,8 @@ var TS = (function () {
       '<p id="help-no-results" class="dim" role="status" hidden>No matching sections.</p><div id="help-sections">' +
       sections.map(function (section) {
         return '<section class="card help-section" aria-labelledby="help-' + esc(section.id) + '">' +
-          '<h2 id="help-' + esc(section.id) + '" tabindex="-1">' + esc(section.title) + '</h2><ol>' +
-          section.steps.map(function (step) { return '<li>' + esc(step) + '</li>'; }).join('') + '</ol>' +
+          '<h2 id="help-' + esc(section.id) + '" tabindex="-1">' + esc(section.title) + '</h2>' +
+          (section.steps.length ? '<ol>' + section.steps.map(function (step) { return '<li>' + esc(step) + '</li>'; }).join('') + '</ol>' : '') +
           (section.links.length ? '<div class="help-links">' + section.links.map(function (link) {
             return '<a href="' + esc('#/os/' + link[1]) + '">' + esc(link[0]) + '</a>';
           }).join('') + '</div>' : '') +
@@ -8067,17 +8136,18 @@ var TS = (function () {
       checklist.setAttribute('aria-expanded',String(!result.hidden));
       if (result.hidden || result.dataset.loaded) return;
       result.innerHTML = '<p role="status">Loading exam checklist…</p>';
-      OS.act(checklist,function () {
-        return OS.call('tutor.examChecklist',{}).then(function (data) {
-          result.innerHTML = '<ul>' + data.checks.map(function (check) {
-            return '<li><label><input type="checkbox"> ' + esc(check.text) + '</label></li>';
-          }).join('') + '</ul><h3>Suggested time plan</h3><ul>' + data.timePlan.map(function (entry) {
-            return '<li>' + esc(entry.section) + ' · ' + esc(entry.minutes) + ' min</li>';
-          }).join('') + '</ul>';
-          result.dataset.loaded = 'true';
-        }).catch(function (error) {
-          result.innerHTML = '<p role="alert">' + esc(error.message || String(error)) + '</p>';
-        });
+      checklist.disabled = true;
+      OS.call('tutor.examChecklist',{}).then(function (data) {
+        result.innerHTML = '<ul>' + data.checks.map(function (check) {
+          return '<li><label><input type="checkbox"> ' + esc(check.text) + '</label></li>';
+        }).join('') + '</ul><h3>Suggested time plan</h3><ul>' + data.timePlan.map(function (entry) {
+          return '<li>' + esc(entry.section) + ' · ' + esc(entry.minutes) + ' min</li>';
+        }).join('') + '</ul>';
+        result.dataset.loaded = 'true';
+      }).catch(function (error) {
+        result.innerHTML = '<p role="alert">' + esc(error.message || String(error)) + '</p>';
+      }).finally(function () {
+        checklist.disabled = false;
       });
     });
     if (!sections.some(function (section) { return section.id === target; })) return;
