@@ -7519,6 +7519,242 @@ var TS = (function () {
 </script>
 
 <style>
+  .help-guide { max-width: 46rem; overflow-wrap: anywhere; }
+  .help-guide input { min-height: 44px; }
+  .help-section { margin: 12px 0; scroll-margin-top: 20px; }
+  .help-section h2 { margin: 0 0 12px; }
+  .help-section h2:focus-visible { outline: 2px solid var(--blue); }
+  .help-section ol { padding-inline-start: 1.5em; }
+  .help-section li + li { margin-top: .5em; }
+  .help-links { display: flex; flex-wrap: wrap; gap: 6px 12px; }
+  .help-links a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: underline; }
+</style>
+<script>
+(function () {
+  // Keep the Markdown guide in sync. test/test-ui-help.js checks the rendered copy.
+  var sections = [
+    {
+      id: "sta301", title: "Start here for your STA301 final (Dec 10)",
+      question: "How do I study for the STA301 final?",
+      links: [["Tutor Home","tutor"],["R lab","tutor/rlab"],["Exam notes","tutor-print"],["Mock final","tutor/exam"]],
+      steps: [
+        "Open Tutor Home, select STA301, and click Placement test. Finish the questions so the Tutor can estimate where to start.",
+        "Return to Tutor Home and find the Final in N days card near the top. It previews the skills and time for today.",
+        "Click Start today’s session and work through the skills in order. Change your daily minutes on Home if you have more or less study time.",
+        "Open R lab and click Start R exam drill once R is ready. Submit your code, then answer the interpretation prompt when one appears.",
+        "Open Exam notes, choose the length and ordering you want, then click Print. Use your browser’s print dialog for paper or a PDF.",
+        "Open Tutor → Exam, choose your question count and time, and click Start exam. After submitting, use the item analysis to pick what to review next."
+      ],
+      notes: [
+        "This sequence works without an AI key. R lab downloads its browser runtime and packages."
+      ]
+    },
+    {
+      id: "overview", title: "Overview",
+      question: "How do I see what needs my attention?",
+      links: [["Open Overview","overview"]],
+      steps: [
+        "Scan recommended actions and upcoming deadlines.",
+        "Review Waiting for your approval. Approve or Reject each request there.",
+        "Click Customize to show, hide, or reorder widgets."
+      ],
+      notes: [
+        "Widgets read saved Personal OS records, including Digital Twin insights and the approval queue. Overview works without an AI key. Twin source permissions affect its recommendations."
+      ]
+    },
+    {
+      id: "tutor", title: "Tutor and Exam notes",
+      question: "How do I practice and review a topic?",
+      links: [["Open Tutor","tutor"],["Open Exam notes","tutor-print"]],
+      steps: [
+        "Use Learn for worked examples and Practice for questions that adapt to your answers.",
+        "Open Review for due material or Weak spots to see what to prioritize.",
+        "Use Graph lab and Formula sheet for visual and formula references."
+      ],
+      notes: [
+        "Tutor uses its built-in course material, your saved attempts, and material you add under Material. Built-in STA301 lessons, practice, planning, and print work without an AI key. AI generation for other topics uses ANTHROPIC_KEY. Add only material you’re comfortable storing in your dashboard and using with Anthropic when requesting AI help.",
+        "Readiness scores estimate performance from your work in Tutor. The mock final draws from the practice system."
+      ]
+    },
+    {
+      id: "career", title: "Career",
+      question: "How do I plan a career move?",
+      links: [["Open Career","career"],["Compare scenarios","career/scenario"]],
+      steps: [
+        "Click Add target to enter a role and its required or preferred skills. Compare targets under Pathways.",
+        "Add evidence in the Skill tree or select relevant records under Import activity.",
+        "Add a milestone and check Roadmap for next steps. Use Scenarios to compare time and priorities."
+      ],
+      notes: [
+        "Career uses your targets, skill evidence, milestones, internship applications, and calendar deadlines. Roadmaps and scenario comparisons work without an API key. You choose which activity to import."
+      ]
+    },
+    {
+      id: "automation", title: "Automation",
+      question: "How do I automate a recurring task?",
+      links: [["Open Automation","automation"],["Browse templates","automation/templates"]],
+      steps: [
+        "Open Templates, select a workflow such as Recurring tasks, and click Use.",
+        "Configure and save the workflow, then run Test run or Dry run with sample input. These modes omit external calls and business writes.",
+        "Choose Request activation for the saved version. Approve it in API Hub → Jobs & approvals, then return to the editor for a Live run. Check execution history for its result."
+      ],
+      notes: [
+        "Automation uses saved workflow versions and input from manual runs, schedules, events, or signed webhooks. Local task workflows work without a key. AI drafts and AI steps use ANTHROPIC_KEY. Connected steps can require an integration credential. Review what data a step sends before activating it.",
+        "Scheduled jobs depend on a dashboard poll or the existing VM push. They may wait when both are inactive."
+      ]
+    },
+    {
+      id: "research", title: "Research Lab",
+      question: "How do I record and compare experiments?",
+      links: [["Open Research Lab","research"],["Open Integrity","research/integrity"]],
+      steps: [
+        "Add a project and write down the hypothesis.",
+        "Record an experiment with its setup and results, then open it to compare with a saved run.",
+        "Check Integrity warnings against the evidence and use Knowledge to find or add sources."
+      ],
+      notes: [
+        "The lab uses records you enter and completed runs posted by your own scripts. The optional assistant sends saved project and experiment evidence to Anthropic and needs ANTHROPIC_KEY. Recording, comparing, and integrity checks work without it.",
+        "Run Python and SQL in your own environment. Keep large artifacts there and record their paths or links. Integrity warnings flag items for review."
+      ]
+    },
+    {
+      id: "decisions", title: "Decision Journal",
+      question: "How do I record a decision and see how it turned out?",
+      links: [["Open Decision Journal","decisions"],["Open Analytics","decisions/analytics"]],
+      steps: [
+        "Click New decision and capture alternatives, assumptions, and a review date.",
+        "Add a forecast with a probability. Resolve it with evidence when you know what happened.",
+        "Record the actual outcome and open Analytics to review past decisions and forecast calibration."
+      ],
+      notes: [
+        "The journal uses choices, forecasts, and outcomes you record. Reviews and analytics work without an API key. AI coach uses ANTHROPIC_KEY and sends relevant saved decision context for analysis."
+      ]
+    },
+    {
+      id: "trades", title: "Trading Journal",
+      question: "How do I link a Robinhood fill to a decision?",
+      links: [["Open Trading Journal","trades"],["Record a decision","decisions/journal"]],
+      steps: [
+        "Record the reason for the trade in Decision Journal.",
+        "In Trading Journal, link a recent Robinhood fill to that decision.",
+        "Review linked receipts and gross realized P&L for offsetting fills."
+      ],
+      notes: [
+        "Receipts come from the existing Robinhood portfolio sync. Linked receipts stay in the journal as recent history rolls over. This module works without an AI key. Gross P&L uses linked offsetting fills and excludes fees."
+      ]
+    },
+    {
+      id: "twin", title: "Digital Twin",
+      question: "How do I control what my twin remembers?",
+      links: [["Open Digital Twin","twin"],["Open Privacy","twin/privacy"]],
+      steps: [
+        "Open Memory to add, edit, or verify a record.",
+        "Check Insights for planning suggestions, or use Ask for a planning question when AI is configured.",
+        "Open Privacy to control source access and automatic memories, export your data, or request a full reset."
+      ],
+      notes: [
+        "Twin draws from your profile, saved memories, and allowed calendar, application, outreach, task, and module records. Insights and memory tools work without a key. Ask uses ANTHROPIC_KEY. Restricted memories stay out of Twin AI and the graph. Private memories reach Twin AI only if you allow it. Full reset requires approval."
+      ]
+    },
+    {
+      id: "command", title: "Command Bar",
+      question: "How do I find a page or run a command?",
+      links: [],
+      steps: [
+        "Press Ctrl+K, or ⌘K on Mac, to open the bar from any dashboard page.",
+        "Type a page name or task, move with ↑ and ↓, and press Enter. Press Esc to close.",
+        "Press Tab from search to switch to AI mode. Review the plan and confirm writes. External steps go to the approval queue."
+      ],
+      notes: [
+        "Search uses page names, registered actions, and matching dashboard records. Search and Help commands work without a key. AI mode uses ANTHROPIC_KEY. Review what the plan looks up and writes before confirming.",
+        "Search works best with specific words. AI plans handle independent steps, so use separate commands when one step needs the result of another."
+      ]
+    },
+    {
+      id: "hub", title: "API Hub",
+      question: "How do I connect an integration or approve a request?",
+      links: [["Open API Hub","hub"],["Open Secrets","hub/secrets"],["Open Jobs & approvals","hub/system"]],
+      steps: [
+        "Under Integrations, use Connect or Reauthorize where available, then Test. Check Health for requests and errors.",
+        "Under Secrets, add ANTHROPIC_KEY for AI or the credential your integration lists, such as GITHUB_TOKEN, NOTION_TOKEN, MASSIVE_KEY, or FRED_KEY. OPENAI_KEY supports the provider test. The dashboard AI uses Anthropic.",
+        "Under Jobs & approvals, inspect the request and choose Approve or Reject. Check the resulting status there."
+      ],
+      notes: [
+        "Hub shows connection tests, API call logs, and the app’s job and approval records. You can inspect them without an AI key. Secrets live in Google Apps Script properties and the dashboard shows whether a value is set. Keep tokens in Secrets. For a direct action such as Send in the custom API console, clicking the button authorizes the request.",
+        "Google services use the dashboard’s existing permissions. Drive is unavailable in Hub."
+      ]
+    }
+  ];
+
+  function render() {
+    return '<div class="help-guide"><label class="os-form">Search guide headings' +
+      '<input id="os-f-help-search" type="search" autocomplete="off" aria-controls="help-sections"></label>' +
+      '<p id="help-no-results" class="dim" role="status" hidden>No matching sections.</p><div id="help-sections">' +
+      sections.map(function (section) {
+        return '<section class="card help-section" aria-labelledby="help-' + esc(section.id) + '">' +
+          '<h2 id="help-' + esc(section.id) + '" tabindex="-1">' + esc(section.title) + '</h2><ol>' +
+          section.steps.map(function (step) { return '<li>' + esc(step) + '</li>'; }).join('') + '</ol>' +
+          (section.links.length ? '<div class="help-links">' + section.links.map(function (link) {
+            return '<a href="' + esc('#/os/' + link[1]) + '">' + esc(link[0]) + '</a>';
+          }).join('') + '</div>' : '') +
+          section.notes.map(function (note) { return '<p>' + esc(note) + '</p>'; }).join('') + '</section>';
+      }).join('') + '</div></div>';
+  }
+
+  function mount(root, target) {
+    var search = root.querySelector('#os-f-help-search');
+    if (!search) return;
+    var cards = root.querySelectorAll('.help-section');
+    var empty = root.querySelector('#help-no-results');
+    search.addEventListener('input', function () {
+      var query = search.value.trim().toLowerCase();
+      var matches = 0;
+      sections.forEach(function (section, index) {
+        var title = (section.title + ' ' + section.question).toLowerCase();
+        cards[index].hidden = title.indexOf(query) === -1;
+        if (!cards[index].hidden) matches++;
+      });
+      empty.hidden = matches > 0;
+    });
+    if (!sections.some(function (section) { return section.id === target; })) return;
+    var heading = root.querySelector('#help-' + target);
+    // The dashboard resets scroll after mounting a new route.
+    if (heading) setTimeout(function () {
+      if (location.hash !== '#/os/help/' + target) return;
+      heading.focus({ preventScroll: true });
+      heading.scrollIntoView({ block: 'start' });
+    }, 0);
+  }
+
+  function command(id, title, keywords, section) {
+    OS.command({ id: 'help.' + id, title: title, group: 'Help', keywords: keywords, level: 'read',
+      run: function () {
+        var route = '#/os/help' + (section ? '/' + section : '');
+        if (location.hash === route) setTimeout(function () {
+          var root = document.getElementById('os-body');
+          var heading = root && root.querySelector(section ? '#help-' + section : '#os-f-help-search');
+          if (heading) {
+            var search = root.querySelector('#os-f-help-search');
+            search.value = '';
+            search.dispatchEvent(new Event('input'));
+            heading.focus();
+            heading.scrollIntoView({ block: 'start' });
+          }
+        }, 0);
+        else {
+          location.hash = route;
+        }
+      }
+    });
+  }
+
+  OS.register({ id: 'help', name: 'Help', order: 99, render: render, mount: mount });
+  command('open', 'Open help', 'guide instructions shortcuts');
+  sections.forEach(function (section) { command(section.id, section.question, section.title, section.id); });
+})();
+</script>
+
+<style>
   /* Universal command bar (Module 6, claude1 2026-12-07): Ctrl+K / Cmd+K or the floating search button, on every page */
   .cmdk-fab { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 6; width: 46px; height: 46px; border-radius: 14px; border: 1px solid var(--line); background: var(--os-glass, rgba(16, 22, 32, .72)); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); color: var(--text); display: grid; place-items: center; cursor: pointer; }
   .cmdk-fab:focus-visible, .cmdk-it:focus-visible, .cmdk-mode:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
