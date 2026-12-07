@@ -15,7 +15,7 @@
 <style>
   :root {
     /* glass (2026-12-07): see-through panels over soft color glows; solid fallbacks below for reduced transparency */
-    --bg: #070a10; --card: rgba(24, 32, 46, .42); --card2: rgba(255, 255, 255, .045); --line: rgba(255, 255, 255, .09); --text: #eef2f7; --muted: #93a1b4; --dim: #5f6c80;
+    --bg: #070a10; --card: rgba(24, 32, 46, .42); --card2: rgba(255, 255, 255, .045); --line: rgba(255, 255, 255, .09); --text: #eef2f7; --muted: #93a1b4; --dim: #8492a6;
     --glass-edge: inset 0 1px 0 rgba(255, 255, 255, .07), 0 10px 30px rgba(0, 0, 0, .28);
     --blue: #5b9dff; --pink: #ff5c9a; --red: #ff5a5a; --violet: #a78bfa; --teal: #2dd4bf; --gray: #8a94a6;
     --amber: #f5c451; --green: #4ade80; --orange: #ff8a3d;
@@ -1450,6 +1450,11 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   OS.command = function (c) { OS.commands = OS.commands.filter(function (x) { return x.id !== c.id; }).concat([c]); };
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') OS.ui.close(); });
 </script>
+<style>
+  /* QA 2026-12-07: nothing in an OS page may widen the page on phones */
+  #os-body { max-width: 100%; overflow-wrap: anywhere; } #os-body pre, #os-body .os-pre, #os-body .os-tbl-wrap { max-width: 100%; }
+  .seg { flex-wrap: wrap; }
+</style>
 
 <script>
   // ======================= Personal OS — API Hub page =======================
@@ -1457,7 +1462,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var TABS = [['', 'Integrations'], ['health', 'Health'], ['apis', 'Custom APIs'], ['webhooks', 'Webhooks'], ['secrets', 'Secrets'], ['system', 'Jobs & approvals']];
     var tone = function (s) { return s === 'connected' || s === 'done' || s === 'processed' || s === 'accepted' ? 'ok' : s === 'failed' || s === 'rejected' || s === 'error' ? 'bad' : s === 'pending' || s === 'retry' || s === 'queued' || s === 'running' ? 'warn' : ''; };
     var tabs = function (sub) {
-      return '<div class="seg" style="--c:var(--violet);margin:0 0 14px">' + TABS.map(function (t) {
+      return '<div class="seg" style="--c:var(--violet);margin:0 0 14px;flex-wrap:wrap;max-width:100%">' + TABS.map(function (t) {
         return '<button class="' + (sub === t[0] ? 'on' : '') + '" onclick="location.hash=\'#/os/hub' + (t[0] ? '/' + t[0] : '') + '\'">' + t[1] + '</button>';
       }).join('') + '</div>';
     };
@@ -1578,7 +1583,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       var st = OS.load('hub.apis'), sel = OS.state.hubSel;
       return '<div class="os-row" style="margin-bottom:12px"><button class="os-btn primary" onclick="HUB.editApi()">New custom API</button></div>' + OS.ui.view(st, function (list) {
         var cur = list.filter(function (a) { return a.id === sel; })[0] || list[0];
-        return '<div class="os-grid" style="grid-template-columns:minmax(220px,1fr) minmax(320px,2fr)">' +
+        return '<div class="os-grid" style="grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))">' +
           card('Saved APIs', list.length ? list.map(function (a) {
             return '<div class="row" style="cursor:pointer" onclick="OS.state.hubSel=\'' + a.id + '\';OS.rerender()"><div><div class="t">' + esc(a.name) + '</div><div class="s">' + esc(a.method + ' ' + a.baseUrl + (a.path || '')) + '</div></div>' +
               '<div class="r">' + (a.lastStatus ? OS.ui.badge(String(a.lastStatus), a.lastStatus < 400 ? 'ok' : 'bad') : '') + '</div></div>';
