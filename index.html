@@ -6060,7 +6060,7 @@ var TS = (function () {
   // The Graph lab (ui_tutor_viz.html) and the formula sheet need no server.
   (function () {
     var TABS = [['', 'Home'], ['practice', 'Practice'], ['review', 'Review'], ['weak', 'Weak spots'], ['learn', 'Learn'], ['exam', 'Exam'], ['ask', 'Ask'], ['explain', 'Explain back'],
-      ['lab', 'Graph lab'], ['formulas', 'Formula sheet'], ['analytics', 'Analytics'], ['material', 'Material']];
+      ['lab', 'Graph lab'], ['rlab', 'R lab'], ['formulas', 'Formula sheet'], ['analytics', 'Analytics'], ['material', 'Material']];
     var ENGINE_MISSING = /Unknown OS function/;
     var CONF = [[0.2, 'guess'], [0.4, 'unsure'], [0.6, 'maybe'], [0.8, 'likely'], [0.95, 'certain']]; // engine takes a probability 0–1
     function tabs(sub) {
@@ -6232,6 +6232,7 @@ var TS = (function () {
       if (!S || (!S.item && !S.loading)) return head + '<div class="card"><p>' + (mode === 'review' ? 'Spaced review: the items you are about to forget come first (FSRS schedule, target retention 0.9).' :
         mode === 'diagnostic' ? 'A short placement test: the tutor skips what you already know.' : 'Problems keep your predicted success near 70–85% and interleave related skills; worked and faded examples come first while a skill is new.') +
         '</p><button class="os-btn primary" onclick="TU.start(\'' + mode + '\')">' + (mode === 'review' ? 'Start review' : mode === 'diagnostic' ? 'Start placement test' : 'Start practice') + '</button>' +
+        (mode === 'review' && topic() === 'sta301' ? ' <a class="os-btn" href="#/os/tutor/rlab">Review R code in the R lab</a>' : '') +
         (S && S.error ? '<div class="os-err">' + esc(S.error) + '</div>' : '') + (S && S.info ? '<p>' + esc(S.info) + '</p>' : '') + '</div>';
       // which session this is, always visible (a placement test or skill lesson keeps running when you switch tabs)
       var banner = S.mode === 'diagnostic' ? '<div class="tu-hint" style="margin-bottom:10px"><b>Placement test</b> · question ' + (S.session.n + 1) + '. The tutor stops when it knows where you start. ' +
@@ -6726,11 +6727,11 @@ var TS = (function () {
     OS.register({ id: 'tutor', name: 'Tutor', order: 7, render: function (sub) {
       var body = sub === 'practice' ? practiceView(OS.state.tuS && OS.state.tuS.mode === 'diagnostic' ? 'diagnostic' : OS.state.tuS && OS.state.tuS.mode === 'learn' ? 'learn' : 'practice')
         : sub === 'review' ? practiceView('review') : sub === 'weak' ? weakView() : sub === 'learn' ? learnView() : sub === 'exam' ? examView() : sub === 'ask' ? askView() : sub === 'explain' ? explainView()
-        : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView() : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
+        : sub === 'rlab' ? TU_RLAB_UI.render() : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView() : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
       return tabs(sub) + body;
     } });
     [['tutor.practice', 'Tutor: practice problems', 'practice', 'quiz me stats practice problems'], ['tutor.exam', 'Tutor: exam simulator', 'exam', 'exam test final sta301 timed'],
-      ['tutor.lab', 'Tutor: graph lab', 'lab', 'graph normal t chi square clt confidence interval power regression'], ['tutor.formulas', 'Tutor: formula sheet', 'formulas', 'formulas cheat sheet sta301'],
+      ['tutor.rlab', 'Tutor: R lab', 'rlab', 'sta301 rstudio webr write run r code scratchpad'], ['tutor.lab', 'Tutor: graph lab', 'lab', 'graph normal t chi square clt confidence interval power regression'], ['tutor.formulas', 'Tutor: formula sheet', 'formulas', 'formulas cheat sheet sta301'],
       ['tutor.learn', 'Tutor: learn a skill', 'learn', 'teach me lesson worked example'], ['tutor.ask', 'Tutor: ask a question', 'ask', 'explain why tutor chat'],
       ['tutor.review', 'Tutor: spaced review', 'review', 'review due flashcards spaced repetition'], ['tutor.weak', 'Tutor: weak spots before the final', 'weak', 'weak spots weakest skills night before final cram recap'], ['tutor.analytics', 'Tutor: progress and readiness', 'analytics', 'mastery readiness calibration progress']
     ].forEach(function (c) { OS.command({ id: c[0], title: c[1], group: 'Navigation', keywords: c[3], level: 'read', run: function () { location.hash = '/os/tutor/' + c[2]; } }); });
@@ -6866,6 +6867,393 @@ var TS = (function () {
       print.onclick = function () { window.print(); };
     }});
   })();
+</script>
+
+<style>
+  #tu-rlab h3 { margin-top: 0; }
+  .rlab-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23rem), 1fr)); gap: 14px; align-items: start; }
+  .rlab-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 10px 0; }
+  #tu-rlab .rlab-code { display: block; width: 100%; min-height: 9rem; font: 14px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
+  #tu-rlab pre { max-height: 18rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #tu-rlab canvas { max-width: 100%; height: auto; display: block; margin-top: 8px; }
+  .rlab-preview { overflow-x: auto; }
+  .rlab-preview table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .rlab-preview th, .rlab-preview td { padding: 4px 8px; text-align: left; white-space: nowrap; }
+</style>
+<script>
+(function () {
+  var CDN = 'https://webr.r-wasm.org/v0.6.1/';
+  var PACKAGES = ['dplyr', 'ggplot2', 'mosaic'];
+  var state = { datasets:{}, hints:[], packages:{}, scratchCode:'', code:'', catalog:null };
+  var runtime, loading, busy;
+
+  function bounded(work, ms, onTimeout) {
+    var timer;
+    return Promise.race([work, new Promise(function (_, reject) {
+      timer = setTimeout(function () {
+        if (onTimeout) onTimeout();
+        reject(new Error('Timed out. Check your connection, or try a smaller R calculation.'));
+      }, ms);
+    })]).finally(function () { clearTimeout(timer); });
+  }
+
+  async function startR() {
+    var expired = false, worker;
+    state.status = 'Loading R and course packages. The first visit can take a minute.';
+    state.loadFailed = false;
+    paint();
+    try {
+      await bounded((async function () {
+        var api = await import(CDN + 'webr.mjs');
+        if (expired) return;
+        worker = new api.WebR({ baseUrl:CDN, channelType:api.ChannelType.PostMessage });
+        await worker.init();
+      })(), 45000, function () { expired = true; if (worker) worker.close(); });
+    } catch (e) {
+      if (worker && !expired) worker.close();
+      state.loadFailed = true;
+      state.status = 'R could not load. Check your internet connection or CDN access and retry. ' + e.message;
+      return;
+    }
+    runtime = worker;
+    var lib = '/sta301-library-v0.6.1', persistent = false, changed = false;
+    try {
+      await bounded((async function () {
+        await worker.FS.mkdir(lib);
+        try {
+          await worker.FS.mount('IDBFS', {}, lib);
+          await worker.FS.syncfs(true);
+          persistent = true;
+        } catch (e) { /* Storage can be blocked in embedded or private browsers. */ }
+        await worker.evalRVoid('.libPaths(c(' + quote(lib) + ', .libPaths()))');
+        for (var pkg of PACKAGES) {
+          var check = 'requireNamespace(' + quote(pkg) + ', quietly = TRUE)';
+          try {
+            if (!await worker.evalRBoolean(check)) {
+              await worker.evalRVoid('webr::install(' + quote(pkg) + ', lib = ' + quote(lib) + ', quiet = TRUE, mount = FALSE)');
+              changed = true;
+            }
+            state.packages[pkg] = await worker.evalRBoolean(check);
+          } catch (e) { state.packages[pkg] = false; }
+        }
+        if (persistent && changed) {
+          try { await worker.FS.syncfs(false); }
+          catch (e) { persistent = false; }
+        }
+        await worker.evalRVoid(
+          (state.packages.dplyr ? 'suppressPackageStartupMessages(library(dplyr));' : '') +
+          (state.packages.ggplot2 ? 'suppressPackageStartupMessages(library(ggplot2));' : '') +
+          '.__sta301_scratch <- new.env(parent = globalenv())'
+        );
+        for (var data of Object.values(state.datasets)) await worker.evalRVoid(assignment(data,'.__sta301_scratch'));
+      })(), 180000, function () { worker.close(); });
+    } catch (e) {
+      worker.close();
+      runtime = null;
+      state.loadFailed = true;
+      state.status = 'R package setup failed. Check your internet connection or CDN access and retry. ' + e.message;
+      return;
+    }
+    var missing = PACKAGES.slice(0,2).filter(function (pkg) { return !state.packages[pkg]; });
+    state.status = 'R is ready. ' + (persistent ? 'Package installs are cached in this browser. ' : 'Package caching is unavailable in this browser session. ') +
+      (missing.length ? missing.join(' and ') + ' could not load. Their exercises require these packages. ' : '') +
+      (state.packages.mosaic ? 'Use library(mosaic) in the scratchpad for course helpers.' :
+        'mosaic could not load. The resampling exercises use base R equivalents for do(), resample(), and shuffle().');
+    state.retryPackages = missing.length > 0;
+  }
+
+  function quote(value) {
+    return JSON.stringify(value);
+  }
+  function dataFrame(data) {
+    return 'data.frame(' + Object.entries(data.columns).map(function (entry) {
+      return quote(entry[0]) + ' = c(' + entry[1].map(quote).join(', ') + ')';
+    }).join(', ') + ', check.names = FALSE)';
+  }
+  function assignment(data, env) {
+    return 'assign(' + quote(data.name) + ', ' + dataFrame(data) + ', envir = ' + env + ')';
+  }
+
+  // Each run gets a fresh data frame and the same RNG state. Compare results inside R.
+  function gradeCode(item, code) {
+    return [
+      '(function() {',
+      'rng_kind <- RNGkind()',
+      'rng_seed <- get0(".Random.seed", envir = .GlobalEnv, inherits = FALSE)',
+      'on.exit({',
+      '  do.call(RNGkind, as.list(rng_kind))',
+      '  if (is.null(rng_seed)) {',
+      '    if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) rm(".Random.seed", envir = .GlobalEnv)',
+      '  } else assign(".Random.seed", rng_seed, envir = .GlobalEnv)',
+      '})',
+      'run <- function(code) {',
+      '  env <- new.env(parent = globalenv())',
+      assignment(item.data,'env'),
+      '  set.seed(' + item.seed + ', kind = "Mersenne-Twister", normal.kind = "Inversion", sample.kind = "Rejection")',
+      '  eval(parse(text = code), envir = env)',
+      '}',
+      'same <- function(x, y) isTRUE(all.equal(x, y, tolerance = 1e-6, check.attributes = FALSE))',
+      'points <- function(p) {',
+      '  if (!inherits(p, "ggplot") || length(p$layers) != 1L || !inherits(p$layers[[1L]]$geom, "GeomPoint"))',
+      '    stop("Return a ggplot object with one geom_point() layer.")',
+      '  data <- ggplot2::ggplot_build(p)$data[[1L]]',
+      '  data[order(data$x, data$y), c("x", "y", "PANEL")]',
+      '}',
+      'kind <- ' + quote(item.kind),
+      'expected <- run(' + quote(item.solution) + ')',
+      'if (kind == "plot") expected <- points(expected)',
+      'tryCatch({',
+      '  actual <- run(' + quote(code) + ')',
+      '  if (kind == "plot") {',
+      '    actual <- points(actual)',
+      '    if (!same(actual, expected)) return("Check the x/y mappings and which rows are plotted. The built point data differ.")',
+      '  } else if (kind == "table") {',
+      '    if (!is.data.frame(actual)) return("Return a data frame or tibble.")',
+      '    if (!setequal(names(actual), names(expected)) || anyDuplicated(names(actual)))',
+      '      return(paste("Expected columns:", paste(names(expected), collapse = ", ")))',
+      '    actual <- as.data.frame(actual)[, names(expected), drop = FALSE]',
+      '    if (!identical(sort(as.character(actual$weekday), na.last = TRUE), sort(as.character(expected$weekday))))',
+      '      return("Check the weekday filter and return exactly one row per requested weekday.")',
+      '    actual <- actual[match(expected$weekday, actual$weekday), , drop = FALSE]',
+      '    if (!is.numeric(actual$average_boarding) || !same(actual$average_boarding, expected$average_boarding))',
+      '      return(paste("The weekday means differ. Expected", paste(round(expected$average_boarding, 4), collapse = ", "), "for", paste(expected$weekday, collapse = ", ")))',
+      '  } else {',
+      '    if (!is.numeric(actual) || !is.null(dim(actual)) || length(actual) != length(expected))',
+      '      return(paste("Return a numeric vector of length", length(expected)))',
+      '    if (kind == "named" && !identical(names(actual), names(expected)))',
+      '      return(paste("Check the factor baseline and model terms. Expected", paste(names(expected), collapse = ", ")))',
+      '    if (!same(actual, expected)) return(paste("Expected", paste(signif(expected, 6), collapse = ", "), "but got", paste(signif(actual, 6), collapse = ", ")))',
+      '  }',
+      '  "match"',
+      '}, error = function(e) paste("R:", conditionMessage(e)))',
+      '})()'
+    ].join('\n');
+  }
+
+  function runBounded(work) {
+    return bounded(work, 30000, function () {
+      runtime.close();
+      runtime = null;
+      state.loadFailed = true;
+      state.status = 'R was stopped after 30 seconds. Restart R to keep working. Scratchpad variables will reset.';
+    });
+  }
+
+  async function saveAttempt() {
+    var attempt = state.pending;
+    var saved = await OS.call('tutor.attempt', attempt);
+    state.pending = null;
+    state.feedback += ' Attempt saved. Mastery ' + Math.round(saved.model.mastery * 100) + '%.';
+    if (saved.review.dueAt) state.feedback += ' Next review ' + new Date(saved.review.dueAt).toLocaleDateString() + '.';
+    ['skills','summary','analytics','plan'].forEach(function (name) { OS.invalidate('tutor.' + name); });
+  }
+
+  async function check() {
+    if (state.pending) return saveAttempt();
+    var item = state.item;
+    var verdict = await runBounded(runtime.evalRString(gradeCode(item,state.code)));
+    state.feedback = verdict === 'match' ? 'Your result matches.' : verdict;
+    state.pending = {
+      itemId:item.id, response:verdict === 'match' ? 'match' : 'retry', confidence:Number(state.confidence),
+      elapsedMs:Math.min(3600000,Date.now() - state.started), mode:item.review ? 'review' : 'practice',
+      requestId:item.id + ':' + Date.now() + ':' + Math.random().toString(36).slice(2)
+    };
+    await saveAttempt();
+  }
+
+  async function scratch() {
+    var worker = runtime;
+    var shelter = await new worker.Shelter();
+    try {
+      var env = await shelter.evalR('.__sta301_scratch');
+      var result = await runBounded(shelter.captureR(state.scratchCode, {
+        env:env, withAutoprint:true, captureGraphics:typeof OffscreenCanvas !== 'undefined' && {width:640,height:420},
+        throwJsException:false
+      }));
+      var output = [];
+      for (var entry of result.output) {
+        if (typeof entry.data === 'string') output.push(entry.data);
+        else output.push(entry.type + ': ' + await (await entry.data.pluck('message')).toString());
+      }
+      state.scratchOutput = output.join('\n').slice(0,12000) || 'Run complete.';
+      (state.plots || []).forEach(function (bitmap) { bitmap.close(); });
+      state.plots = result.images;
+    } finally {
+      if (runtime === worker) await shelter.purge();
+    }
+  }
+
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (c) {
+      return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+    });
+  }
+  function options(rows,selected) {
+    return rows.map(function (row) {
+      return '<option value="' + esc(row.id) + '"' + (row.id === selected ? ' selected' : '') + '>' + esc(row.title) + '</option>';
+    }).join('');
+  }
+  function button(label,action,disabled) {
+    return '<button type="button" class="os-btn" data-rlab="' + action + '"' + (disabled ? ' disabled' : '') +
+      (busy ? ' aria-disabled="true"' : '') + '>' + label + '</button>';
+  }
+  function preview(data) {
+    var names = Object.keys(data.columns);
+    function cells(values,tag) {
+      return '<tr>' + values.map(function (v) { return '<' + tag + '>' + esc(v) + '</' + tag + '>'; }).join('') + '</tr>';
+    }
+    return '<details><summary>' + esc(data.name) + ' · first 6 of ' + data.columns[names[0]].length + ' rows</summary>' +
+      '<div class="rlab-preview"><table><thead>' + cells(names,'th') + '</thead><tbody>' +
+      data.columns[names[0]].slice(0,6).map(function (_,i) {
+        return cells(names.map(function (name) { return data.columns[name][i]; }),'td');
+      }).join('') + '</tbody></table></div></details>';
+  }
+  function html() {
+    var catalog = state.catalog, item = state.item;
+    var ready = runtime && !loading;
+    return '<h2>STA301 R lab</h2><p class="dim">Write and run R in this browser. The data are synthetic and your code stays here.</p>' +
+      '<p id="rlab-status" role="status">' + esc(state.status || 'Loading R lab…') + '</p>' +
+      ((state.loadFailed || state.retryPackages || state.catalogError) ? button('Retry setup','retry') : '') +
+      '<p role="alert">' + esc(state.error || state.catalogError || '') + '</p>' +
+      (catalog ? '<div class="rlab-grid"><section class="card os-form"><h3>Code exercises</h3>' +
+        '<label>Exercise<select id="rlab-exercise">' + options(catalog.exercises,state.exercise) + '</select></label>' +
+        '<div class="rlab-actions">' + button('New exercise','new',loading || state.pending) +
+        button('Open due review','review',loading || state.pending) + '</div>' +
+        (item ? '<h4>' + esc(item.title) + (item.review ? ' · Review' : '') + '</h4><p>' + esc(item.task) +
+          '</p>' + preview(item.data) +
+          '<label>Exercise R code<textarea id="rlab-code" class="rlab-code" spellcheck="false" maxlength="12000" placeholder="# Return the result in your last expression.">' + esc(state.code) + '</textarea></label>' +
+          '<label>Confidence<select id="rlab-confidence"><option value="">Select confidence</option>' + options([
+            {id:'0.25',title:'Low · 25%'},{id:'0.5',title:'Medium · 50%'},{id:'0.9',title:'High · 90%'}
+          ],state.confidence) + '</select></label>' +
+          '<div class="rlab-actions">' + button(state.pending ? 'Retry saving attempt' : 'Check code','check',
+            !state.pending && (!ready || (item.pkg && !state.packages[item.pkg]))) +
+          button(state.hints.length < 3 ? 'Hint ' + (state.hints.length + 1) : 'All hints shown','hint',state.pending || state.hints.length >= 3) +
+          (state.datasets[item.data.name] !== item.data ? button('Restore exercise data in scratchpad','copy',!ready) : '') + '</div>' +
+          (state.hints.length ? '<ol>' + state.hints.map(function (hint) { return '<li>' + esc(hint) + '</li>'; }).join('') + '</ol>' : '') : '') +
+        '<p id="rlab-feedback" role="status">' + esc(state.feedback) + '</p></section>' +
+        '<section class="card os-form"><h3>Scratchpad</h3>' +
+        '<label>Homework example<select id="rlab-homework">' + options(catalog.homework,state.homework) + '</select></label>' +
+        '<div class="rlab-actions">' + button('Load example dataset','dataset',!ready) + '</div>' +
+        Object.values(state.datasets).map(preview).join('') +
+        '<label>Scratchpad R code<textarea id="rlab-scratch" class="rlab-code" spellcheck="false" maxlength="12000">' +
+        esc(state.scratchCode) + '</textarea></label><div class="rlab-actions">' + button('Run R','scratch',!ready) +
+        '</div><pre id="rlab-output" role="status">' + esc(state.scratchOutput) + '</pre><div id="rlab-plots"></div></section></div>' : '');
+  }
+  function paint() {
+    var root = document.getElementById('tu-rlab');
+    if (!root) return;
+    var active = document.activeElement, focus = root.contains(active) && (active.id || active.dataset.rlab);
+    var selection = focus && active.tagName === 'TEXTAREA' && [active.selectionStart,active.selectionEnd];
+    root.innerHTML = html();
+    if (focus) {
+      var next = document.getElementById(focus) || root.querySelector('[data-rlab="' + focus + '"]');
+      if (next) {
+        if (next.disabled && next.dataset.rlab) root.focus({preventScroll:true});
+        else {
+          next.focus({preventScroll:true});
+          if (selection) next.setSelectionRange(selection[0],selection[1]);
+        }
+      }
+    }
+    var plots = document.getElementById('rlab-plots');
+    if (plots) (state.plots || []).forEach(function (image) {
+      var canvas = document.createElement('canvas');
+      canvas.width = image.width;
+      canvas.height = image.height;
+      canvas.setAttribute('role','img');
+      canvas.setAttribute('aria-label','R scratchpad plot');
+      canvas.getContext('2d').drawImage(image,0,0);
+      plots.appendChild(canvas);
+    });
+  }
+
+  async function setup() {
+    if (loading) return;
+    loading = true;
+    state.catalogError = '';
+    var catalog = state.catalog ? Promise.resolve() : OS.call('tutor.rlabCatalog', {}).then(function (result) {
+      state.catalog = result;
+      paint();
+    }).catch(function (e) { state.catalogError = 'Could not load the exercise list. ' + e.message; });
+    await Promise.all([catalog,state.status && !state.loadFailed && !state.retryPackages ? Promise.resolve() : startR()]);
+    loading = false;
+    paint();
+  }
+  async function addDataset(data) {
+    if (runtime) await runtime.evalRVoid(assignment(data,'.__sta301_scratch'));
+    state.datasets[data.name] = data;
+    state.scratchOutput = data.name + ' is available in the scratchpad.';
+    if (!state.scratchCode.trim()) state.scratchCode = 'head(' + data.name + ')';
+  }
+  async function action(name) {
+    if (busy) return;
+    if (name === 'retry') {
+      if (state.loadFailed || state.retryPackages) {
+        if (runtime) runtime.close();
+        runtime = null;
+        (state.plots || []).forEach(function (bitmap) { bitmap.close(); });
+        state.plots = [];
+        state.scratchOutput = 'Scratchpad variables were reset.';
+      }
+      return setup();
+    }
+    var item, hint;
+    if (name === 'check' && !state.pending && (!state.code.trim() || !state.confidence)) {
+      state.error = 'Enter R code and select your confidence.';
+      return paint();
+    }
+    if (name === 'scratch' && !state.scratchCode.trim()) return;
+    busy = true;
+    state.error = '';
+    var root = document.getElementById('tu-rlab');
+    root.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-disabled','true'); });
+    root.setAttribute('aria-busy','true');
+    try {
+      if (name === 'new' || name === 'review') {
+        item = name === 'review' ? await OS.call('tutor.rlabReview', {}) :
+          await OS.call('tutor.rlabNew', {exercise:state.exercise || state.catalog.exercises[0].id});
+        state.feedback = item ? '' : 'No R lab exercises are due for review.';
+        if (item) {
+          state.item = item;
+          state.exercise = item.exercise;
+          state.code = '';
+          state.confidence = '';
+          state.hints = [];
+          state.started = Date.now();
+          await addDataset(item.data);
+        }
+      } else if (name === 'hint') {
+        hint = await OS.call('tutor.rlabHint', {itemId:state.item.id,level:state.hints.length + 1});
+        state.hints.push(hint.text);
+      } else if (name === 'check') await check();
+      else if (name === 'scratch') await scratch();
+      else if (name === 'copy') await addDataset(state.item.data);
+      else if (name === 'dataset') await addDataset(await OS.call('tutor.rlabData', {dataset:state.homework || state.catalog.homework[0].id}));
+    } catch (e) {
+      state.error = (state.pending ? 'Attempt could not be saved. ' : '') + (e.message || e);
+    } finally {
+      busy = false;
+      root.removeAttribute('aria-busy');
+      paint();
+    }
+  }
+
+  var fields = {'rlab-code':'code','rlab-confidence':'confidence','rlab-exercise':'exercise',
+    'rlab-homework':'homework','rlab-scratch':'scratchCode'};
+  window.TU_RLAB_UI = {
+    render: function () {
+      queueMicrotask(function () {
+        var root = document.getElementById('tu-rlab');
+        if (!root) return;
+        root.onclick = function (event) { if (event.target.dataset.rlab) action(event.target.dataset.rlab); };
+        root.oninput = function (event) { if (fields[event.target.id]) state[fields[event.target.id]] = event.target.value; };
+        paint();
+        if (!state.status) setup();
+      });
+      return '<div id="tu-rlab" tabindex="-1">' + html() + '</div>';
+    }
+  };
+})();
 </script>
 
 <style>
