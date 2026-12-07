@@ -3226,6 +3226,14 @@ var CRPage = {
       if (el) el.textContent = err.message;
     });
   },
+  weeklyImprovements: function (v) {
+    return CRPage.panel('What changed since last week',OS.ui.table('cr-weekly-improvements',v.weeklyImprovements.rows,[
+      {key:'skill',label:'Qualification'},
+      {key:'before',label:'Before',fmt:function(level){return esc(v.levels[level]);}},
+      {key:'after',label:'Now',fmt:function(level){return esc(v.levels[level]);}},
+      {key:'evidence',label:'New evidence',fmt:function(rows){return esc(rows.map(function(e){return e.title;}).join(' · '));}}
+    ],{empty:'No qualification level improvements were recorded in the last seven days.'}));
+  },
   targets: function (v) {
     if (!v.targets.length) return OS.ui.empty('Add two or more targets to compare the qualifications for each pathway.');
     var summary = OS.ui.table('cr-compare',v.targets.map(function (t) {
@@ -3244,8 +3252,11 @@ var CRPage = {
       return '<details class="cr-section"><summary>' + esc(t.company + ' · ' + t.position) + '</summary>' +
         OS.ui.kv({ Industry:t.industry, 'Desired start':t.desiredStart, Compensation:t.compensation, Geography:t.geography,
           'Current qualifications':t.currentQualifications, 'Readiness by category':t.readiness.categories.map(function (c) {
-            return c.category + ': ' + c.met + ' / ' + c.total;
-          }).join(' · ') }) + reqs + '<div class="os-row"><button class="os-btn" data-id="' + esc(t.id) +
+            return c.category + ' ' + Math.round(c.readiness * 100) + '% (' + c.met + ' / ' + c.total + ' met' +
+              (c.manual ? ', ' + c.manual + ' for manual review' : '') + ')';
+          }).join(' · ') }) + '<p class="dim">Each category shows requirements met divided by all required and preferred requirements in that category. '+
+        'Each linked skill must meet the required level based on its strongest evidence of each type. Older evidence carries less weight. '+
+        'Requirements without a linked skill count toward the total and need manual review.</p>' + reqs + '<div class="os-row"><button class="os-btn" data-id="' + esc(t.id) +
         '" onclick="CRPage.targetForm(this.dataset.id)">Edit target</button><button class="os-btn" data-id="' + esc(t.id) +
         '" onclick="CRPage.targetHistory(this.dataset.id)">Revision history</button></div></details>';
     }).join('');
@@ -3348,7 +3359,7 @@ OS.register({ id:'career',name:'Career',order:11,render:function (tab) {
     var next = v.roadmap[0].items.filter(function (m) { return m.status !== 'completed'; });
     var list = function (rows, empty) { return rows.length ? '<ul class="cr-list">' + rows.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : OS.ui.empty(empty); };
     return nav + controls + errors + '<div class="cr-layout"><div>' +
-      CRPage.panel('Readiness across targets',CRPage.targets(v)) + CRPage.panel('Internship application progress', OS.ui.table('cr-apps',v.applications,[
+      CRPage.panel('Readiness across targets',CRPage.targets(v)) + CRPage.weeklyImprovements(v) + CRPage.panel('Internship application progress', OS.ui.table('cr-apps',v.applications,[
         {key:'title',label:'Company'},{key:'sub',label:'Position'},{key:'stage',label:'Stage'}
       ],{empty:'No internship applications have been recorded.'})) + '</div><div>' +
       CRPage.panel('Next actions',list(next.map(function (m) { return m.title; }),'Add a milestone or target with a deadline.')) +
@@ -3419,6 +3430,29 @@ var AUPage = {
     AUPage.generation = null; AUPage.open(AUPage.templates[i]); AUPage.dirty=true;
     location.hash='#/os/automation/editor'; OS.rerender();
   },
+  starter:function (i,btn) {
+    var t=AUPage.templates[i];
+    if(t.starterId==='weekly'){
+      OS.ui.modal(t.name,OS.ui.form('au-starter', [
+        {name:'to',label:'Gmail draft recipient',type:'email',required:true}
+      ],'Create draft','AUPage.submitStarter(this,'+i+')'));
+      return;
+    }
+    return AUPage.createStarter(btn,i);
+  },
+  submitStarter:function (form,i) {
+    return AUPage.createStarter(form.querySelector('[type=submit]'),i,OS.ui.read(form.id).to);
+  },
+  createStarter:function (btn,i,to) {
+    return OS.act(btn,function(){
+      var args={starterId:AUPage.templates[i].starterId};
+      if(to)args.to=to;
+      return AUPage.call('createStarter',args).then(function(w){
+        OS.ui.close(); OS.invalidate('automation.'); AUPage.current=null;
+        location.hash='#/os/automation/editor/'+encodeURIComponent(w.id); OS.rerender();
+      });
+    });
+  },
   configDefaults:function (type) {
     return {trigger:{trigger:'manual'},action:{action:'task.create'},condition:{path:'$',operator:'exists'},
       ai:{task:'summarize'},transform:{operation:'pick',path:'$'},delay:{minutes:5},loop:{path:'$',limit:10},
@@ -3436,6 +3470,9 @@ var AUPage = {
         var type=fields[k], val=node.config[k], options=cat.enums[type], field, helper='';
         if (type==='triggerType') options=Object.keys(cat.triggers);
         if (type==='actionType') options=Object.keys(cat.actions);
+        if (type==='weekday') {options=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']; helper='Leave blank to run daily.';}
+        if (type==='beforeDate') helper='Optional date on which the schedule stops.';
+        if (type==='optionalPath') helper='Optional field from the previous node to append to the notification.';
         if (type==='dateTime') helper='Use an ISO time with an offset, such as 2026-12-15T14:00:00-06:00.';
         if (type==='path') helper='Use a dotted input path or $ for the whole input.';
         if (type==='secret') helper='For authenticated calls, first bind the secret to this exact HTTPS host in API Hub > Custom APIs. Leave blank for a public request.';
@@ -3448,7 +3485,7 @@ var AUPage = {
         } else if (['json','long'].includes(type) || k==='body') {
           field='<textarea id="os-f-au-node-' + k + '" name="' + k + '">' + esc(type==='json' ? (val ? JSON.stringify(val,null,2) : '{}') : (val || '')) + '</textarea>';
         } else {
-          field='<input id="os-f-au-node-' + k + '" name="' + k + '" type="' + (['minutes','days','limit'].includes(type)?'number':type==='clock'?'time':'text') +
+          field='<input id="os-f-au-node-' + k + '" name="' + k + '" type="' + (['minutes','days','limit'].includes(type)?'number':type==='clock'?'time':type==='beforeDate'?'date':'text') +
             '" value="' + esc(val==null?'':val) + '">';
         }
         return '<label>' + esc(AUPage.label(k)) + field + (helper ? '<small class="dim">' + esc(helper) + '</small>' : '') + '</label>';
@@ -3677,7 +3714,7 @@ var AUPage = {
     try{input=JSON.parse(OS.ui.read(form.id).input||'{}');}
     catch(e){t.insertAdjacentHTML('afterend','<p class="os-err">Enter valid JSON input.</p>');return;}
     return OS.act(t,function(){return AUPage.call('run',{id:AUPage.editor.id,mode:mode,requestId:AUPage.requestId,input:input}).then(function(r){
-      OS.ui.close();OS.invalidate('automation.history');location.hash='#/os/automation/execution/'+encodeURIComponent(r.id);
+      OS.ui.close();OS.invalidate('automation.');location.hash='#/os/automation/execution/'+encodeURIComponent(r.id);
     });});
   },
   approvals:function () {
@@ -3758,12 +3795,31 @@ OS.register({id:'automation',name:'Automation',order:12,
     }
     if(tab==='templates')return nav+OS.ui.view(OS.load('automation.templates'),function(rows){
       AUPage.templates=rows;
-      return '<div class="au-templates">'+['Academic','Career','Research','Personal'].map(function(cat){
+      var starters=rows.map(function(t,i){
+        if(!t.starterId)return '';
+        var status=t.status==='not installed'?(t.setup.length?'Needs setup':'Ready to create draft'):
+          t.status==='draft'?(t.setup.length?'Draft needs setup':'Draft · ready for approval'):AUPage.label(t.status);
+        if(t.expired)status+=' · schedule ended';
+        var open=t.workflowId?'<a class="os-btn" href="#/os/automation/editor/'+encodeURIComponent(t.workflowId)+'">Open workflow</a>':
+          '<button class="os-btn" onclick="AUPage.starter('+i+',this)">Create draft</button>';
+        return '<div class="au-panel"><h3>'+esc(t.name)+'</h3><p>'+esc(t.description)+'</p><p>'+
+          OS.ui.badge(status,t.status==='active'&&!t.expired?'ok':'info')+'</p>'+AUPage.setupList(t.setup)+open+'</div>';
+      }).join('');
+      return AUPage.section('Starter pack','<div class="au-templates">'+starters+'</div>')+
+        '<div class="au-templates">'+['Academic','Career','Research','Personal'].map(function(cat){
         return AUPage.section(cat,rows.map(function(t,i){return t.category===cat?'<div class="au-item"><span>'+esc(t.name)+'</span>'+
           '<button class="os-btn" onclick="AUPage.template('+i+')">Use</button></div>'+AUPage.setupList(t.setup):'';}).join(''));
       }).join('')+'</div>';
     });
-    if(tab==='history')return nav+controls+AUPage.section('Execution history',OS.ui.view(OS.load('automation.history'),function(rows){
+    if(tab==='history')return nav+controls+AUPage.section('Live workflow performance',OS.ui.view(OS.load('automation.runStats'),function(rows){
+      return OS.ui.table('au-performance',rows,[
+        {key:'name',label:'Workflow'},{key:'status',label:'Status'},{key:'completedRuns',label:'Finished runs'},
+        {key:'successRate',label:'Success rate',fmt:function(v){return v==null?'—':esc(Math.round(v*100)+'%');}},
+        {key:'medianDurationMs',label:'Median duration (ms)'},{key:'lastError',label:'Last error'},
+        {key:'nextScheduledAt',label:'Next scheduled run (CT)',fmt:function(v){return v==null?'—':esc(new Date(v).toLocaleString([], {
+          timeZone:'America/Chicago',month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}));}}
+      ],{empty:'Create a workflow to see performance here.'});
+    }))+AUPage.section('Execution history',OS.ui.view(OS.load('automation.history'),function(rows){
       return OS.ui.table('au-history',rows,[{key:'id',label:'Execution',fmt:function(id){
         return '<a href="#/os/automation/execution/'+encodeURIComponent(id)+'">'+esc(id)+'</a>';}},
         {key:'name',label:'Workflow'},{key:'mode',label:'Mode'},{key:'status',label:'Status'},{key:'created',label:'Queued',fmt:function(x){return esc(OS.ui.when(x));}},
@@ -4667,7 +4723,182 @@ var TS = (function () {
         ['Within groups',within,d2,mw,'—','—'],['Total',between+within,d1+d2,'—','—','—']]));
   }
 
+  function sim(seed) {
+    return function (n) {
+      seed = 48271*seed % 2147483647;
+      return seed % n;
+    };
+  }
+  var simRule = 'For each draw, update s = (48271 × s) mod 2147483647 and use the zero-based index s mod the number of choices. ';
+  function bootstrap(r,d) {
+    var sample=Array.from({length:5+d},function () { return r(8,35); });
+    var seed=r(1,99999), draw=sim(seed), count=99+20*d, means=[];
+    for (var i=0;i<count;i++) means.push(mean(sample.map(function () { return sample[draw(sample.length)]; })));
+    means.sort(function (a,b) { return a-b; });
+    var level=d<3?0.90:0.95, tail=(1-level)/2, upper=d%2===0, p=upper?1-tail:tail;
+    function quantile(q) {
+      var rank=(count-1)*q, lo=Math.floor(rank);
+      return means[lo]+(rank-lo)*(means[lo+1]-means[lo]);
+    }
+    var lower=quantile(tail), higher=quantile(1-tail), answer=upper?higher:lower, rank=(count-1)*p;
+    return item('Sample: ['+values(sample)+']. Starting at s = '+seed+', generate '+count+' bootstrap means by drawing '+sample.length+
+      ' values with replacement per resample. '+simRule+'Sort the means and linearly interpolate at zero-based position (B − 1)p. Find the '+
+      (upper?'upper':'lower')+' endpoint of the central '+Math.round(level*100)+'% percentile interval.',
+      {sample:sample,simulationSeed:seed,resamples:count,level:level,upper:upper},answer,
+      [step('What percentile p is needed? Enter a decimal.',p,'Split the excluded probability equally between the tails.'),
+        step('What is the zero-based rank?',rank,'Multiply p by B − 1.'),
+        step('What is the requested endpoint?',answer,'Interpolate between the sorted means '+values(means.slice(Math.floor(rank),Math.floor(rank)+2))+
+          '. The full interval is ['+values([lower,higher])+'].')],
+      [wrong(upper?lower:higher,'opposite-endpoint','Match the requested tail.'),wrong(mean(sample),'original-mean','Use the resampled means.'),
+        wrong(p,'percentile-as-estimate','Convert the percentile position to a mean.')],
+      table(['Observation','Value'],sample.map(function (x,i) { return [i+1,x]; })),[]);
+  }
+  function permutation(r,d) {
+    var binary=d%2===0, n=d<4?4:5, count=99+20*d;
+    var a=Array.from({length:n},function (_,i) { return binary?(i<2?1:r(0,1)):r(9,20); });
+    var b=Array.from({length:n},function (_,i) { return binary?(i<2?0:r(0,1)):r(4,15); });
+    var seed=r(1,99999), draw=sim(seed), pooled=a.concat(b), total=sum(pooled), observed=sum(a)-sum(b), extreme=0;
+    for (var k=0;k<count;k++) {
+      var shuffled=pooled.slice();
+      for (var j=shuffled.length-1;j>0;j--) {
+        var i=draw(j+1), value=shuffled[j];
+        shuffled[j]=shuffled[i]; shuffled[i]=value;
+      }
+      if (Math.abs(2*sum(shuffled.slice(0,n))-total)>=Math.abs(observed)) extreme++;
+    }
+    var answer=(extreme+1)/(count+1);
+    return item('Groups A and B are ['+values(a)+'] and ['+values(b)+']. Estimate the two-sided permutation p-value for A minus B '+
+      (binary?'in proportions of 1s. ':'in means. ')+'Run '+count+' shuffles, starting at s = '+seed+'. '+simRule+
+      'Start each shuffle from A followed by B. For each j from the last index down to 1, swap j with a random index in 0…j. '+
+      'The first '+n+' values form A. Count ties as extreme and use (extreme + 1)/(shuffles + 1).',
+      {a:a,b:b,binary:binary,simulationSeed:seed,shuffles:count},answer,
+      [step('What is the observed difference A − B?',observed/n,'Divide each group total by its size, then subtract.'),
+        step('How many shuffled differences are at least as extreme?',extreme,'Compare absolute differences, including ties.'),
+        step('What is the estimated p-value?',answer,'Calculate ('+extreme+' + 1)/('+count+' + 1).')],
+      [wrong(extreme/count,'uncorrected-count','Apply the requested plus-one correction.'),
+        wrong(extreme,'count-not-probability','Convert the count to a probability.'),
+        wrong(-1,'negative-p','A p-value lies between zero and one.')],
+      table(['A','B'],a.map(function (x,i) { return [x,b[i]]; })),[]);
+  }
+  function twoWay(r,d) {
+    var a=r(3,12), b=r(13,20), c=r(21,32), e=r(33,44), n=a+b+c+e, mode=(d-1)%3;
+    var labels=['P(A and Yes)','P(A)','P(Yes | A)'], numerator=mode===1?a+b:a, denominator=mode===2?a+b:n;
+    var answer=numerator/denominator;
+    return item('From the table, find '+labels[mode]+'.',{counts:[[a,b],[c,e]],question:mode},answer,
+      [step('What is the denominator?',denominator,mode===2?'Restrict to group A.':'Use the grand total.'),
+        step('What is the numerator?',numerator,mode===1?'Count all of group A.':'Use the A and Yes cell.'),
+        step('What is the probability?',answer,'Divide '+numerator+' by '+denominator+'.')],
+      [wrong(a/n,'joint','The joint probability uses the intersection and grand total.'),
+        wrong((a+b)/n,'marginal','The marginal probability uses the full row and grand total.'),
+        wrong(a/(a+b),'conditional','Conditioning on A uses its row total.'),
+        wrong(a/(a+c),'reversed-condition','This conditions on Yes.')],
+      table(['Group','Yes','No','Total'],[['A',a,b,a+b],['B',c,e,c+e],['Total',a+c,b+e,n]]),[]);
+  }
+  function lmReading(r,d) {
+    var intercept=r(10,24), slope=r(2,8), scale=r(1,3), xs=[0,1,2,3,4], mode=d===4?r(0,1):d===5?2:d-1;
+    // These residuals have zero sum and are orthogonal to x.
+    var ys=xs.map(function (x,i) { return intercept+slope*x+scale*[1,-2,2,-2,1][i]; });
+    var rsq=squares(xs,mean(xs))*slope*slope/squares(ys,mean(ys));
+    var term=['slope','intercept','R²'][mode], result=[slope,intercept,rsq][mode];
+    var labels=['slope','intercept','explained-variation'];
+    var interpretations=['Each additional unit of x corresponds to '+slope+' additional fitted units of y.',
+      'At x = 0, predicted y is '+intercept+'.','The fit explains '+display(100*rsq)+'% of the sample variation in y.'];
+    var options=labels.map(function (label,i) { return [label,interpretations[i]]; });
+    var answer=d>3?choice(labels[mode],options):result;
+    var formula=['Use Sxy / Sxx. ','Use mean(y) − slope × mean(x). ','Divide fitted sum of squares by total sum of squares. '][mode];
+    var misses=d>3?labels.map(function (label,i) { return wrong(label,label,interpretations[i]); }):
+      [wrong(slope,'slope',interpretations[0]),wrong(intercept,'intercept',interpretations[1]),wrong(rsq,'explained-variation',interpretations[2]),
+        wrong(result*100,'wrong-scale','Use the requested units.')];
+    return item('Fit lm(y ~ x) to points (x, y): '+xs.map(function (x,i) { return '('+x+', '+ys[i]+')'; }).join(', ')+
+      (d>3?'. Which statement interprets the fitted '+term+'?':'. Report the '+term+(mode===2?' as a fraction.':'.')),
+      {x:xs,y:ys,coefficient:mode},answer,
+      [step('What is the '+(d>3?term+' value?':'mean response?'),d>3?result:mean(ys),d>3?formula:'Average the five observed y values.'),
+        step(d>3?'What does the '+term+' tell you?':'What is the '+term+'?',answer,formula+interpretations[mode])],misses,
+      {type:'scatter',points:xs.map(function (x,i) { return [x,ys[i]]; })},[]);
+  }
+  function groupModel(r,d) {
+    var reference=r(10,28), diff=r(2,8)*(d%2?1:-1), noise=r(1,3);
+    var a=[reference-noise,reference,reference+noise], b=a.map(function (y) { return y+diff; });
+    var target=d===1?'intercept':d===2?'fitted mean for B':'coefficient for B';
+    var answer=d===1?reference:d===2?reference+diff:diff;
+    return item('Fit lm(y ~ group) using A as the reference level. What is the '+target+'?',
+      {a:a,b:b,term:target},answer,[step('What is the mean of A?',reference,'Average the reference group observations.'),
+        step('What is the '+target+'?',answer,'The intercept is mean(A) = '+reference+' and the B coefficient is mean(B) − mean(A) = '+diff+
+          '. The fitted mean for B is their sum = '+(reference+diff)+'.')],
+      [wrong(reference,'reference-mean','The intercept is the A mean.'),wrong(reference+diff,'other-mean','The B mean adds both coefficients.'),
+        wrong(diff,'dummy-coefficient','The coefficient is the difference B − A.'),wrong(-diff,'reversed-difference','Subtract A from B.')],
+      table(['A','B'],a.map(function (y,i) { return [y,b[i]]; })),[]);
+  }
+  function studyDesign(r,d) {
+    var assigned=r(0,1)===1, size=r(20,90), causal=d>2;
+    var design=choice(assigned?'experiment':'observational',[['experiment','Randomized experiment'],['observational','Observational study']]);
+    var conclusion=choice(assigned?'causal':'association',[['causal','The design supports a causal comparison for the participants.'],
+      ['association','The design supports an association and leaves possible confounding.']]);
+    var answer=causal?conclusion:design;
+    var reason=assigned?'The researchers randomly assigned conditions, balancing pre-existing differences in expectation.':
+      'Participants chose their condition. Pre-existing differences could influence both that choice and the outcome.';
+    return item('Researchers track '+size+' participants. '+(assigned?'They randomly assign each participant to an intervention or usual practice. ':
+      'They record which intervention each participant chooses, or whether they continue usual practice. ')+
+      'The mean outcomes differ. '+(causal?'What conclusion does the design support?':'How is the study classified?'),
+      {participants:size,randomAssignment:assigned,asksConclusion:causal},answer,
+      [step('Who determined the conditions?',choice(assigned?'researchers':'participants',[['researchers','Researchers'],
+        ['participants','Participants']]),reason),step(causal?'What does this imply about causality?':'What is the design?',answer,reason)],
+      [wrong(causal?(assigned?'association':'causal'):(assigned?'observational':'experiment'),'assignment-vs-observation',reason)],
+      table(['Design detail','Recorded information'],[['Participants',size],['Conditions',assigned?'Randomly assigned':'Self-selected']]),[]);
+  }
+  function rFrame(r) {
+    return ['A','B','A','B','B','A'].map(function (group,i) { return [i+1,group,r(1,12)]; });
+  }
+  function dplyrReading(r,d) {
+    var rows=rFrame(r), cutoff=rows[0][2], bonus=d+1;
+    var kept=rows.filter(function (row) { return row[2]>=cutoff; });
+    var totals=['A','B'].map(function (group) {
+      return [group,sum(kept.filter(function (row) { return row[1]===group; }).map(function (row) { return row[2]+bonus; }))];
+    }).filter(function (row) { return row[1]>0; }).sort(function (a,b) { return b[1]-a[1] || (a[0]<b[0]?-1:1); });
+    var answer=totals[0][1], code='df |> filter(value >= '+cutoff+') |> mutate(adjusted = value + '+bonus+
+      ') |> group_by(group) |> summarize(total = sum(adjusted), .groups = "drop") |> arrange(desc(total), group)';
+    return item('Read this dplyr pipeline using the supplied df: '+code+'. What total is printed in the first row?',
+      {rows:rows,cutoff:cutoff,bonus:bonus,code:code},answer,
+      [step('How many rows survive filter()?',kept.length,'Keep values greater than or equal to '+cutoff+'.'),
+        step('What is the first total?',answer,'Add '+bonus+' to each retained value, sum by group and sort descending. Output: '+
+          totals.map(function (row) { return row.join(' = '); }).join(', ')+'.')],
+      [wrong(sum(kept.map(function (row) { return row[2]+bonus; })),'ignored-groups','Sum within each group.'),
+        wrong(totals[totals.length-1][1],'reversed-sort','desc(total) puts the largest total first.'),
+        wrong(answer+bonus,'bonus-twice','Add the bonus once per retained row.'),wrong(kept.length,'count-not-sum','Sum the adjusted values.')],
+      table(['id','group','value'],rows),[]);
+  }
+  function ggplotReading(r,d) {
+    var rows=rFrame(r), mode=(d-1)%4, group=r(0,1)?'A':'B', target=rows[r(0,rows.length-1)];
+    if (mode===1) rows=rows.slice(0,2);
+    var grouped=rows.filter(function (row) { return row[1]===group; });
+    var code=['ggplot(df, aes(group)) + geom_bar()','ggplot(df, aes(group, value)) + geom_col()',
+      'ggplot(df, aes(id, value)) + geom_point()','ggplot(df, aes(id, value)) + geom_line()'][mode];
+    var question=mode<2?'the bar height for '+group:'the y coordinate at id '+target[0];
+    var answer=mode===0?grouped.length:mode===1?grouped[0][2]:target[2];
+    return item('Read '+code+'. Using the supplied df, find '+question+'.',{rows:rows,group:group,id:target[0],geom:mode,code:code},answer,
+      [step('How many data rows contribute at that position?',mode===0?grouped.length:1,
+        mode===0?'Count rows with the selected group label.':'Find the row matching the selected x value.'),
+        step('What is '+question+'?',answer,['geom_bar() counts rows.','geom_col() uses the supplied y value.',
+          'geom_point() places one point at each x, y pair.','geom_line() connects the observations in x order.'][mode])],
+      [wrong(mode===0?sum(grouped.map(function (row) { return row[2]; })):0,'wrong-stat','Read the statistic or y value used by this geom.'),
+        wrong(mode<2?rows.length:target[0],'wrong-axis','Use the y value at the selected x position.'),
+        wrong(answer+1,'off-by-one','Check the contributing rows.')],
+      table(['id','group','value'],rows),[]);
+  }
+
   var contexts = {
+    comparison: [
+      'A coach compares an outcome across two training groups.',
+      'A clinic compares an outcome across two patient groups.',
+      'A retailer compares an outcome across two order groups.',
+      'A school compares an outcome across two classes.'
+    ],
+    interventions: [
+      'A school evaluates a new tutoring program.',
+      'A clinic evaluates a new follow-up program.',
+      'A company evaluates a new onboarding program.',
+      'A community center evaluates a new fitness program.'
+    ],
     measurement: [
       'A rowing coach measures 250-meter split times in seconds.',
       'A clinic records the number of minutes from check-in to triage.',
@@ -4776,6 +5007,14 @@ var TS = (function () {
   skill('regression-slope-ci','Confidence interval for a regression slope','Regression',['regression-slope-test'],'Use the fitted slope, residual variance and t critical value.',function(r,d){return regressionProblem(r,d,'slope-ci');}, 'regression');
   skill('regression-response-interval','Mean response and prediction intervals','Regression',['prediction','regression-slope-ci'],'Distinguish uncertainty about a mean response from uncertainty about an individual prediction.',function(r,d){return regressionProblem(r,d,'response-interval');}, 'regression');
   skill('one-way-anova','One-way ANOVA','ANOVA',['descriptive','p-value'],'Compare between-group and within-group variation with an F statistic.',anova, 'anova');
+  skill('ds-bootstrap-ci','Bootstrap percentile intervals','Lesson 9 - The bootstrap',[],'Resample with replacement and find percentile bounds.',bootstrap);
+  skill('ds-permutation-test','Permutation p-values','Lesson 10 - P-values',['ds-bootstrap-ci'],'Shuffle labels and count extreme differences.',permutation,'comparison');
+  skill('ds-two-way-table','Two-way table probabilities','Lesson 3 - Counting',[],'Calculate joint, marginal and conditional probabilities.',twoWay,'categories');
+  skill('ds-lm-interpret','Interpret a fitted linear model','Lesson 7 - Fitting equations',[],'Interpret slope, intercept and R².',lmReading,'regression');
+  skill('ds-group-model','Models with a grouping variable','Lesson 14 - Grouped data',['ds-lm-interpret'],'Interpret the reference mean and group coefficient.',groupModel,'anova');
+  skill('ds-study-design','Study design and causal claims','Lessons 12–13 - Experiments and observational studies',[],'Classify studies and assess causal claims.',studyDesign,'interventions');
+  skill('ds-dplyr-read','Read dplyr pipelines','Lesson 6 - Data wrangling',[],'Trace filter, mutate, group_by, summarize and arrange.',dplyrReading);
+  skill('ds-ggplot-read','Read ggplot geoms','Lesson 4 - Plots',[],'Determine what bars, points and lines show.',ggplotReading);
   // Course-specific exam weights can override these equal planning defaults.
   skills.forEach(function (s) { s.examWeight = 1 / skills.length; });
 
