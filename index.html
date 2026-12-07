@@ -4927,7 +4927,7 @@ var TS = (function () {
     }
     var filter = 'df %>% filter(group == "' + keep[0] + '")', count = ' %>% summarize(rows = n())';
     return rChoice(r, 'Assume group is a factor. Which pipeline keeps only group ' + keep[0] +
-      ' and returns one row with the number of matching observations?', {}, 'filter-count', [
+      ' and returns one row with the number of matching observations?', { targetGroup: keep[0] }, 'filter-count', [
       ['filter-count', filter + count],
       ['assignment-in-filter', filter.replace(' == ', ' = ') + count, 'Use == to test equality. A single = names an argument.'],
       ['select-rows', filter.replace('filter', 'select') + count, 'select() chooses columns. Use filter() to keep matching rows.'],
@@ -4966,61 +4966,156 @@ var TS = (function () {
       ], 'facet_wrap(~group) gives one panel per group. The row gives the panel, x from id and y from value.',
       step('What is the y coordinate?', row[2], 'value is mapped to y.'), visual);
   }
+
+  function transitSummary(r, d) {
+    var rows = ['Mon', 'Sat', 'Mon', 'Sat', 'Mon', 'Sat'].map(function (day, i) {
+      return [day, i < 4 ? 16 : 17, r(12, 35) + i];
+    });
+    var day = d % 2 ? 'Mon' : 'Sat', hour = d < 3 ? 16 : 17;
+    var kept = rows.filter(function (row) { return row[0] === day && row[1] === hour; });
+    var boarding = kept.map(function (row) { return row[2]; });
+    var code = 'df |> filter(weekday == "' + day + '", hour == ' + hour +
+      ') |> summarize(hourly = 4 * mean(boarding))';
+    var answer = 4 * mean(boarding);
+    return item('A bus agency records boardings in 15-minute intervals. Read ' + code +
+      '. What estimated hourly boarding count does it return?', { code: code, hasContext: true }, answer,
+      [step('What is the mean boarding count in the retained intervals?', mean(boarding), 'Average only the selected weekday and hour.'),
+        step('What is the hourly estimate?', answer, 'Multiply the mean by four quarter-hours per hour.')],
+      [wrong(mean(boarding), 'quarter-hour', 'The mean alone is per 15 minutes.'),
+        wrong(4 * sum(boarding), 'sum-not-mean', 'Average the selected observations before rescaling.')],
+      table(['weekday', 'hour', 'boarding'], rows));
+  }
+  function chartAppearances(r, d) {
+    var rows = [['A', 'Spring'], ['A', 'Summer'], ['B', 'Spring'], ['B', 'Winter']].reduce(function (all, song, i) {
+      var firstYear = r(0, 1);
+      for (var j = 0; j < d + i; j++) all.push([song[0], song[1], 2024 + (j + firstYear) % 2]);
+      return all;
+    }, []);
+    var cutoff = d % 2 ? 2025 : 2024;
+    var kept = rows.filter(function (row) { return row[2] >= cutoff; });
+    var counts = kept.reduce(function (out, row) {
+      var key = row[0] + '/' + row[1];
+      out[key] = (out[key] || 0) + 1;
+      return out;
+    }, {});
+    var answer = Math.max.apply(null, Object.keys(counts).map(function (key) { return counts[key]; }));
+    var code = 'df |> filter(year >= ' + cutoff + ') |> group_by(artist, song) |> ' +
+      'summarize(weeks = n(), .groups = "drop") |> arrange(desc(weeks), artist, song) |> head(1)';
+    return item('A music chart has one row per artist, song and chart week. Read ' + code +
+      '. What is the weeks value in the output?', { code: code, hasContext: true }, answer,
+      [step('How many rows remain after the year filter?', kept.length, 'Keep chart appearances from ' + cutoff + ' onward.'),
+        step('How many weeks does the first artist–song pair have?', answer, 'Count weekly rows for each pair, then sort by weeks descending.')],
+      [wrong(kept.length, 'ignored-groups', 'Count each artist–song pair separately.'),
+        wrong(d + 3, 'all-years', 'The year filter runs before the count.')],
+      table(['artist', 'song', 'year'], rows));
+  }
+  function weightedHistogram(r, d) {
+    var rows = ['day', 'night'].reduce(function (all, shift, i) {
+      for (var j = 0; j < d + 2 + i; j++) all.push([shift, j === 0 ? 4 : j === 1 ? 3 : r(3, 5)]);
+      return all;
+    }, []);
+    var shift = d % 2 ? 'day' : 'night', score = d % 2 ? 4 : 3;
+    var panel = rows.filter(function (row) { return row[0] === shift; });
+    var count = panel.filter(function (row) { return row[1] === score; }).length;
+    var answer = count / panel.length;
+    var code = 'weighted <- df |> group_by(shift) |> mutate(share = 1 / n())' +
+      '\nggplot(weighted, aes(x = score, weight = share)) + geom_histogram(binwidth = 1, boundary = 0.5) + facet_wrap(~shift)';
+    return item('A support team compares satisfaction scores across shifts. Read this code:\n' + code +
+      '\nWhat is the height of the score-' + score + ' bin in the ' + shift + ' panel?',
+      { code: code, panel: shift, score: score, hasContext: true }, answer,
+      [step('How many reviews in the panel have the chosen score?', count, 'Count matching scores within the chosen shift.'),
+        step('What is the weighted bin height?', answer, 'Each review contributes 1 / ' + panel.length + ' within this shift.')],
+      [wrong(count, 'raw-count', 'The mapped weights turn counts into within-shift proportions.'),
+        wrong(count / rows.length, 'all-reviews', 'The weights use the count within each shift.')],
+      table(['shift', 'score'], rows));
+  }
+  function interactionModel(r, d) {
+    var intercept = r(40, 60), slope = -r(2, 5), offset = r(5, 10), interaction = -r(2, 4);
+    var rows = ['diesel', 'hybrid'].reduce(function (all, drive, i) {
+      return all.concat([-5, 0, 5].map(function (mpg, j) {
+        return [mpg + 25, drive, intercept + i * offset + mpg * (slope + i * interaction) + [1, -2, 1][j]];
+      }));
+    }, []);
+    var code = 'fit <- lm(emissions ~ I(mpg - 25) * drive, data = df)';
+    var mpg = 25 + 5 * (d - 2);
+    var answers = [intercept, slope + interaction, intercept + offset + (mpg - 25) * (slope + interaction)];
+    var mode = Math.min(d - 1, 2), answer = answers[mode];
+    var target = ['the fitted diesel emissions at 25 mpg', 'the fitted hybrid slope per additional mpg',
+      'the fitted hybrid emissions at ' + mpg + ' mpg'][mode];
+    return item('A vehicle study measures emissions and highway fuel economy by powertrain. With diesel as the reference level, read ' +
+      code + '. What is ' + target + '?', { code: code, request: mode, mpg: mpg, hasContext: true }, answer,
+      [step('What is the centered value at 25 mpg?', 0, 'Subtract 25 from the recorded mpg.'),
+        step('What is ' + target + '?', answer, ['The intercept is the fitted diesel value at 25 mpg.',
+          'Add the reference mpg slope and the interaction coefficient.',
+          'Add the hybrid intercept offset and apply its slope to the centered mpg.'][mode])],
+      [wrong(mode === 1 ? slope : intercept + offset, 'reference-level', 'Separate reference and hybrid terms.'),
+        wrong(mode === 1 ? interaction : intercept + offset + (mpg - 25) * slope, 'interaction', 'Use both slope coefficients for hybrid.')],
+      table(['mpg', 'drive', 'emissions'], rows));
+  }
   function lmCode(r, d, mode) {
     if (mode === 0) return lmReading(r, d);
     var base = r(0, 1) ? 'A' : 'B', other = base === 'A' ? 'B' : 'A', term = 'group' + other;
     var intercept = r(16, 30), slope = r(2, 6), prior = r(1, 4), offset = r(7, 12) * (r(0, 1) ? -1 : 1);
-    var code = 'fit = lm(y ~ hours + prior + group, data = df)';
-    var intro = 'Read the output for ' + code + '. group uses treatment coding with ' + base + ' as its reference level. ';
-    var contrast = other + ' minus ' + base;
+    var noise = r(1, 3);
+    var rows = [base, other].reduce(function (all, group, i) {
+      [2, 4].forEach(function (h, hi) {
+        [1, 3].forEach(function (p, pi) {
+          var hours = h + 2 * i, residual = hi === pi ? noise : -noise;
+          all.push([hours, p, group, intercept + slope * hours + prior * p + i * offset + residual]);
+        });
+      });
+      return all;
+    }, []);
+    var code = 'fit <- lm(y ~ hours + prior + group, data = df)';
+    var intro = 'Using the supplied data, fit ' + code + '. Set group to a factor with reference level ' + base + '. ';
+    var visual = table(['hours', 'prior', 'group', 'y'], rows);
     if (mode === 2) {
-      var width = r(2, d + 6), lower = offset - width, upper = offset + width;
-      var interval = '[' + lower + ', ' + upper + ']';
-      return rChoice(r, intro + 'What does the ' + term + ' row of confint(fit) tell us?',
-        { code: 'confint(fit)' }, 'coefficient-interval', [
-          ['coefficient-interval', interval + ' is a 95% confidence interval for the adjusted group difference (' + contrast +
-            '). It ' + (lower <= 0 && upper >= 0 ? 'includes' : 'excludes') + ' zero.'],
-          ['individual-prediction', interval + ' is a range for a new individual response.'],
-          ['other-coefficient', 'The interval [1, ' + (2 * slope - 1) + '] is for the adjusted group difference.'],
-          ['unadjusted-means', interval + ' is for the difference between the two raw group means.']
-        ], 'Read the bounds from the row named ' + term + '. The interval is for the group contrast at the same hours and prior.',
-        step('What is the lower endpoint for ' + term + '?', lower, 'Read the 2.5% column in the coefficient row.'),
-        table(['Term', '2.5%', '97.5%'], [['(Intercept)', intercept - 3, intercept + 3],
-          ['hours', 1, 2 * slope - 1], ['prior', prior - 2, prior + 2], [term, lower, upper]]));
+      var upper = d % 2 === 0, side = upper ? 'upper' : 'lower';
+      // Residual df = 4, MSE = 2 * noise^2, and the group coefficient variance multiplier is 1.
+      var width = tInv(0.975, 4) * Math.sqrt(2) * noise, limit = offset + (upper ? width : -width);
+      return item(intro + 'What is the ' + side + ' 95% confidence limit for ' + term + ' in confint(fit)?',
+        { code: code + '\nconfint(fit)', reference: base, coefficientName: term, upper: upper }, limit,
+        [step('What is the fitted ' + term + ' coefficient?', offset, 'Read the adjusted group difference from coef(fit).'),
+          step('What is the ' + side + ' limit?', limit, 'Find the ' + (upper ? '97.5%' : '2.5%') +
+            ' column of confint(fit) in the ' + term + ' row.')],
+        [wrong(offset, 'estimate-not-limit', 'Read the confidence limit instead of the coefficient estimate.'),
+          wrong(offset + (upper ? -width : width), 'opposite-limit', 'Read the requested confidence limit.')], visual);
     }
-    var visual = table(['Term', 'Estimate'], [['(Intercept)', intercept], ['hours', slope], ['prior', prior], [term, offset]]);
+    var contrast = other + ' minus ' + base;
     if (d < 4) {
-      return rChoice(r, intro + 'What does the coefficient ' + term + ' mean?', { code: code }, 'adjusted-offset', [
-        ['adjusted-offset', 'At the same hours and prior, predicted y for ' + other + ' is ' + Math.abs(offset) +
-          (offset > 0 ? ' higher' : ' lower') + ' than for ' + base + '.'],
-        ['absolute-mean', 'The predicted y for ' + other + ' is always ' + offset + '.'],
-        ['reversed-reference', 'The fitted difference (' + base + ' minus ' + other + ') is ' + offset + '.'],
-        ['ignored-predictors', 'The difference between the raw group means (' + contrast + ') is ' + offset + '.']
-      ], 'The coefficient is the fitted difference ' + contrast + ' at fixed hours and prior.',
-        step('What estimate does the output give for ' + term + '?', offset, 'Read the coefficient row.'), visual);
+      return rChoice(r, intro + 'What does the coefficient ' + term + ' mean?',
+        { code: code, reference: base, coefficientName: term }, 'adjusted-offset', [
+          ['adjusted-offset', 'At the same hours and prior, predicted y for ' + other + ' is ' + Math.abs(offset) +
+            (offset > 0 ? ' higher' : ' lower') + ' than for ' + base + '.'],
+          ['absolute-mean', 'The predicted y for ' + other + ' is always ' + offset + '.'],
+          ['reversed-reference', 'The fitted difference (' + base + ' minus ' + other + ') is ' + offset + '.'],
+          ['ignored-predictors', 'The difference between the raw group means (' + contrast + ') is ' + offset + '.']
+        ], 'The coefficient is the fitted difference ' + contrast + ' at fixed hours and prior.',
+        step('What is the estimate for ' + term + '?', offset, 'Read the coefficient row.'), visual);
     }
     var hours = r(2, 5), priorValue = r(1, 3), refFit = intercept + slope * hours + prior * priorValue;
     var selected = d === 4 ? base : other, prediction = refFit + (d === 4 ? 0 : offset);
     return item(intro + 'What is the fitted y for group ' + selected + ' at hours = ' + hours + ' and prior = ' + priorValue + '?',
-      { code: code, group: selected, hours: hours, priorValue: priorValue }, prediction,
+      { code: code, reference: base, group: selected, hours: hours, priorValue: priorValue }, prediction,
       [step('What offset does group ' + selected + ' contribute?', d === 4 ? 0 : offset,
         'The reference level has an offset of zero.'), step('What is fitted y?', prediction, 'Start with ' + intercept + ' + ' + slope + ' × ' + hours + ' + ' + prior +
         ' × ' + priorValue + '. The offset is zero for ' + base + ' and ' + offset + ' for ' + other + '.')],
       [wrong(d === 4 ? refFit + offset : refFit, 'wrong-reference', 'Only the non-reference group gets the offset.'),
         wrong(prediction - prior * priorValue, 'omitted-predictor', 'Include the contribution from prior.')], visual);
   }
+
   function bootstrapCode(r, d) {
     var calls = ['mean(~y', 'diffmean(y ~ group', 'lm(y ~ x'];
     var stats = ['the mean of y', 'the difference in group means of y', 'the intercept and slope for y versus x'];
-    var i = r(0, 2), repeats = d < 4 ? 1000 : 10000;
-    var code = 'boot = do(' + repeats + ') * ' + calls[i] + ', data = mosaic::resample(df))';
-    return rChoice(r, 'In mosaic, read ' + code + '. What does boot record?', { code: code }, 'bootstrap-statistic', [
+    var i = r(0, 2), repeats = d < 4 ? 12 : 24;
+    var code = 'boot = do(' + repeats + ') * ' + calls[i] + ', data = mosaic::resample(df, groups = group))';
+    return rChoice(r, 'In mosaic, read ' + code + '. What does boot record?', { code: code, repeats: repeats }, 'bootstrap-statistic', [
       ['bootstrap-statistic', repeats + ' sets of estimates for ' + stats[i] + ', one per resample of rows with replacement.'],
       ['permutation', repeats + ' sets of estimates for ' + stats[i] + ' from shuffling values without replacement.',
         'resample(df) draws rows with replacement. Shuffling is used for a permutation procedure.'],
       ['fit-original-once', 'One set of estimates for ' + stats[i] + ' from the unchanged df.'],
       ['wrong-statistic', repeats + ' sets of estimates for ' + stats[(i + 1) % stats.length] + ', one per resample.']
-    ], 'Each repetition resamples complete rows with replacement and recomputes ' + stats[i] + '.',
+    ], 'Each repetition resamples complete rows with replacement within each group and recomputes ' + stats[i] + '.',
       step('How many times does the code repeat the calculation?', repeats, 'The number inside do() gives the repetition count.'),
       table(['x', 'y', 'group'], rFrame(r).map(function (row) { return [row[0], row[2], row[1]]; })));
   }
@@ -5152,12 +5247,15 @@ var TS = (function () {
   skill('ds-two-way-table','Two-way table probabilities','Lesson 3 - Counting',[],'Calculate joint, marginal and conditional probabilities.',twoWay,'categories');
   skill('ds-lm-interpret','Interpret a fitted linear model','Lesson 7 - Fitting equations',[],'Interpret coefficients, reference levels, R² and confidence intervals.',
     function (r,d,seed) { return lmCode(r,d,Math.abs(seed) % 3); },'regression');
-  skill('ds-group-model','Models with a grouping variable','Lesson 14 - Grouped data',['ds-lm-interpret'],'Interpret the reference mean and group coefficient.',groupModel,'anova');
+  skill('ds-group-model','Models with a grouping variable','Lesson 14 - Grouped data',['ds-lm-interpret'],'Interpret reference levels, group coefficients and interactions.',
+    function (r,d,seed) { return Math.abs(seed) % 4 === 3 ? interactionModel(r,d) : groupModel(r,d); },'anova');
   skill('ds-study-design','Study design and causal claims','Lessons 12–13 - Experiments and observational studies',[],'Classify studies and assess causal claims.',studyDesign,'interventions');
   skill('ds-dplyr-read','Read dplyr pipelines','Lesson 6 - Data wrangling',[],'Trace filter, mutate, group_by, summarize and arrange.',
-    function (r,d,seed) { return dplyrCode(r,d,Math.floor(Math.abs(seed) / 4) % 4); });
+    function (r,d,seed) { var mode = Math.floor(Math.abs(seed) / 4) % 6;
+      return mode === 4 ? transitSummary(r,d) : mode === 5 ? chartAppearances(r,d) : dplyrCode(r,d,mode); });
   skill('ds-ggplot-read','Read ggplot geoms','Lesson 4 - Plots',[],'Choose and interpret geoms, aesthetics and facets.',
-    function (r,d,seed) { return ggplotCode(r,d,Math.abs(seed) % 3); });
+    function (r,d,seed) { var mode = Math.abs(seed) % 4;
+      return mode === 3 ? weightedHistogram(r,d) : ggplotCode(r,d,mode); });
   // Course-specific exam weights can override these equal planning defaults.
   skills.forEach(function (s) { s.examWeight = 1 / skills.length; });
 
@@ -5167,7 +5265,8 @@ var TS = (function () {
     if (!integer(difficulty) || difficulty < 1 || difficulty > 5) throw new RangeError('Difficulty must be an integer from 1 to 5');
     var question = generators[skillId](randomFor(seed,skillId,difficulty),difficulty,seed);
     var variants = contextBySkill[skillId];
-    question.stem = variants[Math.abs(seed) % variants.length] + ' ' + question.stem;
+    if (!question.givens.hasContext) question.stem = variants[Math.abs(seed) % variants.length] + ' ' + question.stem;
+    delete question.givens.hasContext;
     question.id=skillId+':'+seed+':'+difficulty;
     question.skillIds=[skillId].concat(question.relatedSkills);
     delete question.relatedSkills;
