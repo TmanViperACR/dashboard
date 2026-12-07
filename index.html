@@ -2180,7 +2180,7 @@ var ResearchUI = (function () {
   function choices(rows, label, none) {
     return [{ value:'', label:none }].concat(rows.map(function (r) { return { value:r.id, label:label(r) }; }));
   }
-  function workspace() { return OS.load('research.workspace').data; }
+  function workspace(section) { return OS.load('research.workspace',{ section:section }).data; }
   function modal(title, fields, label, submit) {
     api.submit = function (event) {
       var form = event.currentTarget, btn = form.querySelector('button[type=submit]');
@@ -2206,8 +2206,8 @@ var ResearchUI = (function () {
     });
   }
   api.edit = function (kind, id) {
-    var data = workspace();
-    if (!data) return;
+    var data = id ? workspace(kind) : null;
+    if (id && !data) return;
     var row = id ? data[kind].find(function (r) { return r.id === id; }) : {};
     if (!row) return;
     var fields, fn, label;
@@ -2227,7 +2227,7 @@ var ResearchUI = (function () {
     } else {
       label = 'strategy'; fn = 'saveStrategy';
       fields = schema(strategyFields,row,['name'],['name','timeframe','benchmark']);
-      var runs = choices(data.experiments,function (r) { return r.title + ' (' + r.resultType + ')'; },'No run linked');
+      var runs = choices((data || workspace('strategies')).experiments,function (r) { return r.title + ' (' + r.resultType + ')'; },'No run linked');
       fields.push(select('historicalId','Historical experiment',runs,row.historicalId),select('outOfSampleId','Out-of-sample experiment',runs,row.outOfSampleId));
     }
     modal((id ? 'Edit ' : 'Add ') + label, fields, 'Save ' + label, function (values) {
@@ -2236,8 +2236,14 @@ var ResearchUI = (function () {
       return save(fn, values, kind, kind !== 'knowledge');
     });
   };
-  api.record = function (projectId, versionOf) {
-    var data = workspace();
+  api.record = function (projectId, versionOf, options) {
+    if (!options && projectId && !versionOf) {
+      var trigger = document.activeElement;
+      return OS.act(trigger && trigger.tagName === 'BUTTON' ? trigger : null,function () {
+        return OS.call('research.workspace',{section:'record'}).then(function (data) { api.record(projectId,versionOf,data); });
+      });
+    }
+    var data = options || workspace('experiments');
     if (!data) return;
     if (!data.projects.length) { location.hash = href('projects'); api.edit('projects'); return; }
     var row = versionOf ? OS.load('research.experiment', { id:versionOf }).data : {};
@@ -2274,7 +2280,7 @@ var ResearchUI = (function () {
     });
   };
   api.warning = function (id) {
-    var data = workspace(), row = data && data.warnings.find(function (w) { return w.id === id; });
+    var data = workspace('integrity'), row = data && data.warnings.find(function (w) { return w.id === id; });
     if (!row) return;
     modal(row.issue,[select('status','Review status',['investigating','confirmed','dismissed','resolved'],row.status === 'open' ? 'investigating' : row.status),
       {name:'note',type:'textarea',label:'Verification evidence',required:true}],'Save review',function (a) {
@@ -2429,6 +2435,39 @@ var ResearchUI = (function () {
           }).join('') + '<p><a href="' + href('integrity') + '">Open integrity reviews</a></p>');
     });
   }
+  function projectReport(report) {
+    if (!report.experiments.length) return OS.ui.empty('Record an experiment to compare results and generate a report.');
+    var metricNames = Array.from(new Set(report.experiments.reduce(function (keys, r) { return keys.concat(Object.keys(r.metrics)); }, []))).sort();
+    var rows = metricNames.map(function (name) { return { name:name }; });
+    if (report.experiments.some(function (r) { return r.adjustedP != null; })) rows.push({ name:'Bonferroni p-value', adjusted:true });
+    var columns = [col('name','Metric')].concat(report.experiments.map(function (r) {
+      return col(r.id,r.title,function (_, row) {
+        var value = row.adjusted ? r.adjustedP : r.metrics[row.name];
+        if (value == null) return '—';
+        var d = r.deltas.find(function (x) { return x.metric === row.name; });
+        return esc(fmt(value)) + (d ? '<br><small>' + esc('Δ ' + fmt(d.delta) + (d.movement ? ' · ' + d.movement : '') + ' vs ') +
+          link('experiments',d.baseline,d.baseline) + '</small>' : '');
+      });
+    }));
+    function citations(ids) {
+      return ids.map(function (id) { return link('experiments',id,id); }).join(', ');
+    }
+    var conflicts = report.contradictions.map(function (c) {
+      return '<li>' + esc(c.hypothesis) + ' · Validated by ' + citations(c.validated) + ' · Rejected by ' + citations(c.rejected) + '</li>';
+    }).join('');
+    return '<p>' + esc(report.note) + '</p>' + table('report-metrics',rows,columns,'No numeric metrics recorded.') +
+      (conflicts ? '<h4>Contradictions</h4><ul>' + conflicts + '</ul>' : '') +
+      '<details><summary>Robustness checks without recorded evidence</summary><ul>' + report.experiments.map(function (r) {
+        return '<li>' + link('experiments',r.id,r.title) + ' · ' + esc(r.missing.join(', ') || 'None') + '</li>';
+      }).join('') + '</ul></details>' +
+      '<details><summary>Markdown research report</summary><textarea class="rl-notes" rows="18" style="width:100%" readonly aria-label="Markdown research report">' +
+      esc(report.markdown) + '</textarea></details>' +
+      (typeof DecisionUI !== 'undefined' ? button('Record a decision from this research',action('decision',report.projectId)) : '');
+  }
+  api.decision = function (projectId) {
+    var report = OS.load('research.projectReport',{ projectId:projectId }).data;
+    if (report) DecisionUI.fromResearch(report);
+  };
   function projects(data,id) {
     if (!id) return '<div class="os-row"><h2>Projects</h2>' + button('Add project',action('edit','projects')) + '</div>' +
       table('projects',data.projects,[col('name','Project',function (v,r) { return link('projects',r.id,v); }),col('status','Status',function (v) { return OS.ui.badge(v,'info'); }),
@@ -2440,6 +2479,7 @@ var ResearchUI = (function () {
       button('Edit project',action('edit','projects',r.id)) + button('Record experiment',action('record',r.id)) + '</div></div>' +
       section('Research plan',details(r,projectFields)) + section('Experiments',table('project-runs',runs,[
         col('title','Experiment',function (v,run) { return link('experiments',run.id,v); }),col('resultType','Result type',badge)],'This project has no completed runs.')) +
+      section('Research assistant',OS.ui.view(OS.load('research.projectReport',{projectId:r.id}),projectReport)) +
       section('History',r.history.slice().reverse().map(function (h) {
         return '<details><summary>' + esc(OS.ui.when(h.at) + ' · ' + Object.keys(h.changes).map(function (key) { return projectFields[key] || 'Status'; }).join(', ')) +
           '</summary>' + details(h.changes,Object.assign({status:'Status'},projectFields)) + '</details>';
@@ -2468,7 +2508,7 @@ var ResearchUI = (function () {
     var intro = '<div class="os-row"><h2>Integrity</h2></div><p class="dim">Warnings identify evidence to investigate. They need verification before a finding is confirmed.</p>';
     if (!id) return intro + table('warnings',data.warnings,[col('issue','Issue',function (v,r) { return link('integrity',r.id,v); }),
       col('status','Status',function (v) { return OS.ui.badge(v,v === 'open' ? 'warn' : 'info'); }),col('evidence','Evidence')],'Warnings appear when an experiment triggers an integrity check.') +
-      '<details><summary>Evidence keys accepted when posting a run</summary><p>lookAhead, survivorship, leakage, overfitting, multipleTesting, selectionBias, costs, sample, benchmark, split, sensitivity, annualization, conclusions</p><p>Rule inputs: latestFeatureDate, firstSignalDate, preprocessingFitEnd, trainEnd, testStart, universeBasis (point-in-time, current-members or unknown), variantsTested, multipleTestingAdjustment, selectedAfterReview, holdoutUsed, assumedCostBps and observedCostBps.</p></details>';
+      '<details><summary>Evidence keys accepted when posting a run</summary><p>lookAhead, survivorship, leakage, overfitting, multipleTesting, selectionBias, costs, sample, benchmark, split, sensitivity, annualization, conclusions</p><p>Rule inputs: latestFeatureDate, firstSignalDate, preprocessingFitEnd, trainEnd, testStart, universeBasis (point-in-time, current-members or unknown), variantsTested, multipleTestingAdjustment, selectedAfterReview, holdoutUsed, assumedCostBps, observedCostBps and costSensitivityTested.</p></details>';
     var r = data.warnings.find(function (warning) { return warning.id === id; });
     if (!r) return OS.ui.empty('Warning not found.');
     return '<div class="os-row"><h2>' + esc(r.issue) + ' ' + OS.ui.badge(r.status,'warn') + '</h2>' + button('Review warning',action('warning',r.id)) + '</div>' +
@@ -2498,7 +2538,7 @@ var ResearchUI = (function () {
     var nav = '<nav class="os-nav" aria-label="Research Lab">' + Object.keys(tabs).map(function (key) {
       return '<a href="' + href(key) + '"' + (key === sub ? ' class="on" aria-current="page"' : '') + '>' + tabs[key] + '</a>';
     }).join('') + '</nav>';
-    return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.workspace'),function (data) {
+    return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.workspace',{section:sub}),function (data) {
       if (sub === 'projects') return projects(data,id);
       if (sub === 'experiments') return experiments(data,id,compare);
       if (sub === 'integrity') return integrity(data,id);
@@ -2511,7 +2551,7 @@ var ResearchUI = (function () {
   OS.command({ id:'research.nav', title:'Open Research Lab', group:'Navigation', keywords:'backtest experiment quant', level:'read', run:function () { location.hash = href('projects'); } });
   OS.command({ id:'research.find', title:'Search research evidence', group:'Search', keywords:'research paper strategy note', level:'read', run:function () { location.hash = href('knowledge'); } });
   OS.command({ id:'research.add', title:'Add research project', group:'Actions', keywords:'hypothesis study', level:'internal', run:function () {
-    OS.call('research.workspace',{}).then(function (data) { OS.state['research.workspace{}'] = {data:data,at:Date.now()}; api.edit('projects'); });
+    api.edit('projects');
   } });
   return api;
 })();
@@ -2579,9 +2619,8 @@ var DecisionUI = (function () {
     });
   }
   function filters() { return OS.state.djFilters || {}; }
-  function snapshot() { return OS.load('decisions.workspace',{}).data; }
   function get(id) {
-    var data = snapshot();
+    var data = OS.load('decisions.journal',{id:id}).data;
     return data && data.decisions.find(function (row) { return row.id === id; });
   }
   function focusDialog() {
@@ -2614,8 +2653,16 @@ var DecisionUI = (function () {
       else location.hash = url;
     });
   }
-  api.edit = function (id) {
-    var row = id ? get(id) : {};
+  api.fromResearch = function (report) {
+    var ids = report.experiments.map(function (run) { return run.id; });
+    api.edit(null,{
+      title:('Research decision · ' + report.name).slice(0,3500), category:'Research', projects:report.projectId,
+      context:'Research Lab project ' + report.projectId,
+      evidence:ids.join('\n')
+    });
+  };
+  api.edit = function (id, prefill) {
+    var row = id ? get(id) : prefill || {};
     if (!row || row.locked) return;
     var form = notes(fields,row,['title','reversibility','horizon','framework']);
     form.splice(1,0,select('category','Category',categories,row.category || 'Personal'),select('importance','Importance',importance,row.importance || 'Medium'),
@@ -2811,7 +2858,7 @@ var DecisionUI = (function () {
       'Record the reasoning and evidence behind a decision while it is still fresh.');
     var row = data.decisions.find(function (r) { return r.id === id; });
     if (!row) return OS.ui.empty('Decision not found.');
-    var reviews = data.reviews.filter(function (r) { return r.decisionId === id; }), forecasts = data.forecasts.filter(function (r) { return r.decisionId === id; });
+    var reviews = data.reviews;
     var decisions = Object.assign({},row,{confidence:percent(row.confidence)});
     var actions = row.locked ? btn('Record outcome review','review',id) :
       btn('Edit draft','edit',id) + btn('Analyze draft','ask',id) + btn('Finalize decision','finalize',id);
@@ -2819,7 +2866,7 @@ var DecisionUI = (function () {
       '<div class="os-row">' + OS.ui.badge(row.locked ? 'Finalized' : 'Draft',row.locked ? 'ok' : 'info') + ' ' + esc(row.category) +
       (row.locked && row.reviewDate && !reviews.length && row.reviewDate <= data.today ? OS.ui.badge('Review due','warn') : '') + '</div>' +
       block('Original decision',detail(decisions,Object.assign({id:'Record ID',date:'Decision date',reviewDate:'Review date',importance:'Importance',confidence:'Confidence'},fields))) +
-      block('Weighted decision matrix',matrixContent(row)) + block('Forecasts',forecastContent(forecasts,id)) +
+      block('Weighted decision matrix',matrixContent(row)) + block('Forecasts',OS.ui.view(OS.load('decisions.forecasts',{id:id}),function (rows) { return forecastContent(rows,id); })) +
       block('Outcome reviews',reviews.length ? reviews.map(function (r) {
         return '<details><summary>' + esc(r.reviewDate + ' · Decision ' + r.decisionQuality + ' · Outcome ' + r.outcomeQuality) + '</summary>' +
           detail(r,Object.assign({id:'Review ID',expectedOccurred:'Expected outcome occurred',decisionQuality:'Decision quality',outcomeQuality:'Outcome quality',
@@ -2915,7 +2962,9 @@ var DecisionUI = (function () {
     var body = sub === 'analytics' ? '<h2>Decision analytics</h2><details' + (Object.keys(filters()).some(function (k) { return !!filters()[k]; }) ? ' open' : '') + '><summary>Filter records</summary>' + filterForm() + '</details>' +
       OS.ui.view(OS.load('decisions.workspace',filters()),analytics) : sub === 'coach' ?
       block('AI coach','<p>Ask about patterns, assumptions or lessons in your decisions.</p>' + btn('Ask the AI coach','ask')) :
-      OS.ui.view(OS.load('decisions.workspace',{}),function (data) { return journal(data,args[0] ? decodeURIComponent(args[0]) : ''); });
+      OS.ui.view(OS.load('decisions.journal',args[0] ? {id:decodeURIComponent(args[0])} : {}),function (data) {
+        return journal(data,args[0] ? decodeURIComponent(args[0]) : '');
+      });
     return '<div class="dj-workspace">' + nav + body + '</div>';
   }
   OS.register({id:'decisions',name:'Decision Journal',order:70,render:render});
@@ -5541,7 +5590,10 @@ var TS = (function () {
           '<label class="os-form" style="margin-top:10px">Explain in one sentence why this method works (self-explanation; for you, not graded)<textarea id="os-f-tu-why" rows="2"></textarea></label>' +
           '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.next()">Next problem</button></div></div>';
       }
-      return '<div class="tu-item card">' + (it.source === 'ai' ? '<span class="tu-label">AI-generated item</span>' : '') + (S.phase0 ? '<span class="tu-label">' + esc({ worked: 'New skill · worked example first', faded: 'Faded example', independent: 'On your own' }[S.phase0] || S.phase0) + '</span>' : '') +
+      var rem = S.remediation ? '<div class="tu-hint" style="margin-bottom:10px;border-color:var(--amber)"><b>Targeted fix ' + S.remediation.index + ' of ' + S.remediation.total + '</b> · ' + esc(S.remediation.explanation || '') +
+        '<div class="dim" style="font-size:12px;margin-top:4px">This question is built so that mistake gives a different answer.</div></div>' : '';
+      if (done && R.remediation) fb = fb.replace('<div class="os-row" style="margin-top:8px">', '<p class="dim">Targeted practice: ' + R.remediation.completed + ' of ' + R.remediation.total + ' done.</p><div class="os-row" style="margin-top:8px">');
+      return rem + '<div class="tu-item card">' + (it.source === 'ai' ? '<span class="tu-label">AI-generated item</span>' : '') + (S.phase0 ? '<span class="tu-label">' + esc({ worked: 'New skill · worked example first', faded: 'Faded example', independent: 'On your own' }[S.phase0] || S.phase0) + '</span>' : '') +
         '<div class="tu-stem">' + esc(it.stem) + '</div>' + givens(it.givens) + (it.graph ? TV.render(it.graph, { hide: !done }) : '') + cites(it.citations) +
         (done ? '' : (it.responseType === 'choice' ? respInput('os-f-tu-ans', it.responseType, it.choices, S.response, false, 'Your answer') :
           '<label class="os-form" style="max-width:280px">Your answer' + respInput('os-f-tu-ans', it.responseType, it.choices, S.response, false, 'Your answer').replace('<input ', '<input placeholder="e.g. 0.4271" ') + '</label>') + conf + hints + steps +
@@ -5588,11 +5640,24 @@ var TS = (function () {
             (ex ? '<div class="card" style="margin-bottom:12px"><div class="tu-label">' + esc(phase) + '</div><div class="tu-stem">' + esc(ex.stem) + '</div>' + givens(ex.givens) + (ex.graph ? TV.render(ex.graph) : '') +
               '<div class="tu-steps"><ol>' + (ex.steps || []).map(function (s) {
                 return '<li>' + esc(s.prompt) + (s.answer != null ? ' → <b>' + esc(show(s.answer, s.choices)) + '</b>' : '') + (s.explanation ? '<div class="dim">' + esc(s.explanation) + '</div>' : '') + '</li>'; }).join('') + '</ol></div>' +
-              (ex.answer != null ? '<p>Answer: <b>' + esc(show(ex.answer, ex.choices)) + '</b></p>' : '') + '</div>' : '') +
+              (ex.answer != null ? '<p>Answer: <b>' + esc(show(ex.answer, ex.choices)) + '</b></p>' : '') + '</div>' : '') + fadedCard(L.fadedExample, sel) +
             '<div class="os-row"><button class="os-btn primary" onclick="TU.setSkill(\'' + esc(sel) + '\');location.hash=\'/os/tutor/practice\';TU.start(\'learn\')">Practice this skill</button>' +
             (L.explainPrompt ? '<a class="os-btn" href="#/os/tutor/explain" onclick="OS.state.tuExplainSkill=\'' + esc(sel) + '\'">Explain it back</a><span class="dim">' + esc(L.explainPrompt) + '</span>' : '') + '</div>';
         });
       });
+    }
+
+    // faded example: every step but the last is worked; you finish it (graded by the engine, no AI)
+    function fadedCard(F, skillId) {
+      if (!F || !(F.steps || []).length) return '';
+      var last = F.steps[F.steps.length - 1], R = (OS.state.tuFaded || {})[skillId];
+      return '<div class="card" style="margin-bottom:12px"><div class="tu-label">2 · Faded example: finish the last step</div><div class="tu-stem">' + esc(F.stem) + '</div>' + givens(F.givens) + (F.graph ? TV.render(F.graph, { hide: true }) : '') +
+        '<div class="tu-steps"><ol>' + F.steps.map(function (st, i) {
+          if (st.revealed) return '<li>' + esc(st.prompt) + (st.answer != null ? ' → <b>' + esc(show(st.answer, st.choices)) + '</b>' : '') + (st.explanation ? '<div class="dim">' + esc(st.explanation) + '</div>' : '') + '</li>';
+          return '<li><b>Your turn:</b> ' + esc(st.prompt) + '<div class="os-row" style="margin-top:4px">' + respInput('os-f-tu-faded', last.responseType, last.choices, R ? R.value : '', false, 'Your answer to the last step') +
+            '<button class="os-btn primary" onclick="TU.checkFaded(\'' + esc(skillId) + '\')">Check</button>' +
+            (R ? (R.correct ? '<span class="tu-ok">✓ ' + esc(R.feedback || 'Correct') + '</span>' : '<span class="tu-bad">✗ ' + esc(R.feedback || '') + '</span>') : '') + '</div></li>';
+        }).join('') + '</ol></div></div>';
     }
 
     // ---------- exam ----------
@@ -5613,13 +5678,21 @@ var TS = (function () {
             { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Correct' }, { key: 'n', label: 'Questions' }, { key: 'acc', label: 'Accuracy', fmt: function (v) { return pct(v); } }], { search: false, sort: 'acc' }) +
           '<h3 class="label" style="margin-top:14px">Item analysis</h3>' + OS.ui.table('tu-exam-items', (r.analysis || []).map(function (a, i) {
             var q = items[a.itemId] || {};
-            return { n: i + 1, skill: skillName((a.skillIds || [])[0]), ok: a.correct, yours: a.response == null || a.response === '' ? '(blank)' : show(a.response, q.choices), right: show(a.answer, q.choices), feedback: a.feedback || '' };
+            return { n: i + 1, skill: skillName((a.skillIds || [])[0]), ok: a.correct, yours: a.response == null || a.response === '' ? '(blank)' : show(a.response, q.choices), right: show(a.answer, q.choices),
+              feedback: (a.misconception ? 'Mistake: ' + (a.misconception.code || a.misconception) + '. ' : '') + (a.feedback || ''), secs: a.elapsedMs != null ? Math.round(a.elapsedMs / 1000) : null };
           }), [{ key: 'n', label: '#' }, { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Result', fmt: function (v) { return v ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗</span>'; } },
-            { key: 'yours', label: 'Your answer' }, { key: 'right', label: 'Correct answer' }, { key: 'feedback', label: 'Feedback' }], { search: false }) +
+            { key: 'yours', label: 'Your answer' }, { key: 'right', label: 'Correct answer' }, { key: 'secs', label: 'Seconds', fmt: function (v) { return v == null ? '–' : esc(v); } }, { key: 'feedback', label: 'Feedback' }], { search: false }) +
+          (r.calibration ? '<p class="dim" style="margin-top:10px">Predicted ' + pct(r.calibration.predicted) + ', actual ' + pct(r.calibration.actual) + ' (Brier ' + esc(TV.fmt(r.calibration.brier)) + '). Each exam sharpens the readiness estimate.</p>' : '') +
+          ((r.studyPlan || []).length ? '<h3 class="label" style="margin-top:14px">Study plan from this exam</h3>' + OS.ui.table('tu-exam-plan', r.studyPlan.map(function (p) {
+            return { skill: skillName(p.skillId), missed: p.missed, priority: p.priority, why: (p.misconceptions || []).map(function (m) { return m.code || m; }).join(', ') }; }),
+            [{ key: 'skill', label: 'Skill' }, { key: 'missed', label: 'Missed' }, { key: 'priority', label: 'Priority', fmt: function (v) { return esc(TV.fmt(v)); } }, { key: 'why', label: 'Mistakes seen' }], { search: false }) +
+            '<p class="dim">Adaptive practice now works through these first.</p>' : '') +
           '<div class="os-row" style="margin-top:10px"><button class="os-btn primary" onclick="OS.state.tuExam=null;OS.rerender()">New exam</button></div></div>';
       }
       var q = X.items[X.i], saved = X.saved[q.id];
-      return '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><b>Question ' + (X.i + 1) + ' of ' + X.items.length + (saved ? ' <span class="dim">(answer saved)</span>' : '') + '</b><span class="tu-timer" id="tu-timer"></span></div>' +
+      var SECT = { computation: 'Computation', interpretation: 'Interpretation', 'multiple-choice': 'Multiple choice' };
+      return (X.prediction && X.i === 0 ? '<p class="dim">Predicted score before you start: ' + pct(X.prediction.mean) + ' (likely ' + pct(X.prediction.lower) + '–' + pct(X.prediction.upper) + (X.prediction.calibrationCount ? ', calibrated on ' + X.prediction.calibrationCount + ' past exams' : ', no past exams to calibrate on yet') + ')</p>' : '') +
+        '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><b>' + (q.sectionId ? '<span class="tu-label">' + esc(SECT[q.sectionId] || q.sectionId) + '</span> ' : '') + 'Question ' + (X.i + 1) + ' of ' + X.items.length + (saved ? ' <span class="dim">(answer saved)</span>' : '') + '</b><span class="tu-timer" id="tu-timer"></span></div>' +
         '<div class="tu-item card"><div class="tu-stem">' + esc(q.stem) + '</div>' + givens(q.givens) + (q.graph ? TV.render(q.graph, { hide: true }) : '') +
         respInput('os-f-tu-ans', q.responseType, q.choices, X.responses[q.id], false, 'Your answer') +
         '<div class="tu-conf" role="radiogroup" aria-label="Confidence">' + CONF.map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c[0] + '"' + (X.confs[q.id] === c[0] ? ' checked' : '') + '> ' + c[1] + '</label>'; }).join('') + '</div>' +
@@ -5633,7 +5706,7 @@ var TS = (function () {
       return '<div class="card os-form"><label>Ask the tutor (answers cite your material and skill records)<textarea id="os-f-tu-q" rows="3" placeholder="Why does the t distribution have fatter tails than z?">' + esc(OS.state.tuAskQ || '') + '</textarea></label>' +
         '<div class="os-row"><button class="os-btn primary" onclick="TU.ask()">Ask</button></div>' +
         (A ? A.loading ? OS.ui.skeleton(3) : A.setup ? '<p>' + esc(A.setup) + '</p>' : A.error ? '<div class="os-err">' + esc(A.error) + '</div>' :
-          '<span class="tu-label">AI-generated answer</span>' + (A.claims || []).map(function (c) { return '<p>' + esc(c.text) + ((c.ids || []).length ? ' <span class="dim" style="font-size:12px">[' + esc(c.ids.join(', ')) + ']</span>' : '') + '</p>'; }).join('') : '') + '</div>';
+          '<span class="tu-label">' + (A.source === 'stored' ? 'From your stored lessons and material (quoted)' : 'AI-generated answer') + '</span>' + (A.claims || []).map(function (c) { return '<p>' + esc(c.text) + ((c.ids || []).length ? ' <span class="dim" style="font-size:12px">[' + esc(c.ids.join(', ')) + ']</span>' : '') + '</p>'; }).join('') + (A.followUp ? '<div class="tu-hint" style="margin-top:8px"><b>Think about this next:</b> ' + esc(A.followUp) + '</div>' : '') : '') + '</div>';
     }
     function explainView() {
       return view('tutor.skills', { topicId: topic() }, function (skills) {
@@ -5673,6 +5746,13 @@ var TS = (function () {
           '<div class="card" style="margin-top:14px"><h3 class="label">Mastery by skill</h3>' + OS.ui.table('tu-mastery', A.skills || [], [{ key: 'name', label: 'Skill' }, { key: 'unit', label: 'Unit' },
             { key: 'mastery', label: 'Mastery', fmt: function (v, s) { return pct(v) + (s.mastered ? ' ✓' : ''); } }, { key: 'attempts', label: 'Attempts' }, { key: 'examWeight', label: 'Exam weight', fmt: function (v) { return pct(v); } },
             { key: 'dueAt', label: 'Review due', fmt: function (v) { return v ? esc(TW_WHEN(v)) : ''; } }], { sort: 'mastery' }) + '</div>' +
+          '<div class="os-grid" style="margin-top:14px"><div class="card"><h3 class="label">Error types by skill</h3>' + OS.ui.view(OS.load('tutor.errorTaxonomy', { topicId: topic() }), function (T) {
+            if (!T.total) return OS.ui.empty('No classified mistakes yet.');
+            var rowsT = []; (T.bySkill || []).forEach(function (b) { (b.codes || []).forEach(function (c) { rowsT.push({ skill: skillName(b.skillId), code: c.code, count: c.count }); }); });
+            return '<p class="dim">' + T.total + ' classified mistakes; recent days: ' + esc((T.trend || []).slice(-5).map(function (d) { return d.day + ' ' + (d.codes || []).reduce(function (t, c) { return t + c.count; }, 0); }).join(' · ')) + '</p>' +
+              OS.ui.table('tu-tax', rowsT, [{ key: 'skill', label: 'Skill' }, { key: 'code', label: 'Mistake' }, { key: 'count', label: 'Times' }], { search: false, sort: 'count' });
+          }) + '</div>' + (A.examCalibration && A.examCalibration.count ? '<div class="card"><h3 class="label">Exam predictions vs results</h3><p>' + A.examCalibration.count + ' exams · bias ' + esc(TV.fmt(A.examCalibration.bias)) +
+            ' (positive = predicted too high) · score error ' + esc(TV.fmt(A.examCalibration.scoreRmse)) + '</p></div>' : '') + '</div>' +
           '<div class="os-grid" style="margin-top:14px"><div class="card"><h3 class="label">Most common errors</h3>' + ((A.misconceptions || []).length ? OS.ui.table('tu-err', A.misconceptions, [{ key: 'code', label: 'Misconception' }, { key: 'count', label: 'Times' }], { search: false }) : OS.ui.empty('None recorded yet.')) + '</div>' +
           '<div class="card"><h3 class="label">Recent attempts</h3>' + OS.ui.table('tu-hist', (A.history || []).slice(0, 30), [{ key: 'at', label: 'When', fmt: function (v) { return esc(TW_WHEN(v)); } },
             { key: 'skillIds', label: 'Skill', fmt: function (v) { return esc(skillName((v || [])[0])); } }, { key: 'correct', label: 'Result', fmt: function (v) { return v ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗</span>'; } },
@@ -5781,10 +5861,18 @@ var TS = (function () {
         OS.call('tutor.next', { topicId: topic(), mode: mode, skillId: OS.state.tuSkill || undefined }).then(function (r) {
           if (!r || !r.item) { OS.state.tuS = { mode: mode, session: S.session, info: mode === 'diagnostic' ? 'Placement done: the tutor now knows where to start. Go to Practice.' : 'Nothing to do in this mode right now.' }; return paint(); }
           var sk = (OS.state['tutor.skills' + JSON.stringify({ topicId: topic() })] || {}).data || [], k = sk.filter(function (x) { return x.id === r.skillId; })[0];
-          OS.state.tuS = { mode: mode, session: S.session, item: r.item, skillId: r.skillId, phase0: r.phase, phase: 'answer', hints: [], started: Date.now(), masteryBefore: k ? k.mastery : null,
+          OS.state.tuS = { mode: mode, session: S.session, item: r.item, skillId: r.skillId, phase0: r.phase, phase: 'answer', hints: [], started: Date.now(), masteryBefore: k ? k.mastery : null, remediation: r.remediation || null,
             info: r.diagnosticDone ? 'Placement test finished.' : '' };
           paint();
         }).catch(function (e) { OS.state.tuS = { mode: mode, session: S.session, error: String(e && e.message || e) }; paint(); });
+      },
+      checkFaded: function (skillId) {
+        var v = readResp('os-f-tu-faded', (document.getElementById('os-f-tu-faded') || {}).tagName === 'SELECT' ? 'choice' : 'number');
+        if (v === '' || (typeof v === 'number' && !isFinite(v))) return alert('Enter your answer to the last step.');
+        OS.call('tutor.checkFaded', { skillId: skillId, response: { value: v } }).then(function (r) {
+          (OS.state.tuFaded = OS.state.tuFaded || {})[skillId] = { value: v, correct: r.correct, feedback: r.feedback + (r.correct && r.answer != null ? ' (answer ' + show(r.answer) + ')' : '') };
+          paint();
+        }).catch(function (e) { alert(e.message || e); });
       },
       keep: function () { var S = OS.state.tuS; S.response = readResp('os-f-tu-ans', S.item.responseType); S.conf = readConf(); },
       hint: function () {
@@ -5819,7 +5907,7 @@ var TS = (function () {
         OS.state.tuExamErr = '';
         OS.act(btn, function () {
           return OS.call('tutor.startExam', { topicId: topic(), count: n, minutes: m }).then(function (r) {
-            var X = OS.state.tuExam = { id: r.id, items: r.items, deadline: r.deadline, i: 0, responses: {}, confs: {}, saved: {}, shownAt: Date.now() };
+            var X = OS.state.tuExam = { id: r.id, items: r.items, deadline: r.deadline, i: 0, responses: {}, confs: {}, saved: {}, shownAt: Date.now(), prediction: r.prediction || null, sections: r.sections || [] };
             (r.responses ? Object.keys(r.responses) : []).forEach(function (k) { var v = r.responses[k]; X.saved[k] = true; X.responses[k] = v && v.response != null ? v.response : v; if (v && v.confidence != null) X.confs[k] = v.confidence; });
             if (r.status && r.status !== 'active' && r.analysis) X.result = r;
             TU.tick();
