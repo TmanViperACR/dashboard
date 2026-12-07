@@ -717,6 +717,24 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     // two copies side by side, scrolled by half, loop without a seam
     t.innerHTML = '<div class="tape-in" style="--dur:' + Math.max(40, (items.match(/<span>/g) || []).length * 5) + 's">' + items + items + '</div>';
   }
+  // Kalshi vs option prices, grouped by fund and expiry. edge = Kalshi minus options, in points.
+  function kalshiVsOptions(o) {
+    if (!o || o.error || !o.list || !o.list.length) return o && o.error ? '<div class="dim" style="margin-top:12px;font-size:12px">Options comparison: ' + esc(o.error) + '</div>' : '';
+    var groups = {}, order = [];
+    o.list.forEach(function (r) { var g = r.etf + ' ' + r.date; if (!groups[g]) { groups[g] = []; order.push(g); } groups[g].push(r); });
+    var stale = o.list.some(function (r) { return r.stale; });
+    var cols = order.map(function (g) {
+      var list = groups[g], r0 = list[0];
+      return '<div><h4>' + esc(r0.etf + ' calls · expire ' + kWhen(r0.date)) + (r0.rough ? ' · rough' : '') + '</h4>' + rows(list.map(function (r) {
+        return { title: '$' + r.strike + ' strike', sub: 'Kalshi ' + r.kalshi + '% vs options ' + r.options + '% · ' + r.index.replace('Nasdaq-100', 'NDX').replace('S&P 500', 'SPX') + ' above ' + kNum(r.level),
+                 right: (r.edge > 0 ? '+' : '') + r.edge, tone: r.stale || r0.rough ? '' : r.edge >= 5 ? 'ok' : r.edge <= -5 ? 'bad' : '' };
+      })) + '</div>';
+    }).join('');
+    return '<h4 style="margin-top:18px">Kalshi vs option prices: chance of finishing above the strike</h4><div class="kodds">' + cols + '</div>' +
+      '<div class="dim" style="margin-top:8px;font-size:12px">Right column = Kalshi minus options, in points. Positive (green): Kalshi rates finishing above the strike likelier than option prices do, so calls look cheap and puts rich; negative (red): the reverse. ' +
+      'Options odds come from the call spread around each strike (mid prices). Colored only at 5+ points on same-day expiries with live quotes.' +
+      (stale ? ' <span class="warn">Option quotes are from ' + esc(new Date(Math.max.apply(null, o.list.map(function (r) { return r.quotedAt; }))).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })) + ', before Kalshi\'s latest prices: compare after the 9:30 AM ET open.</span>' : '') + '</div>';
+  }
   function kalshiCard() {
     var k = DATA.kalshi;
     if (!k) return '';
@@ -743,6 +761,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     if (k.cpi) macro = macro.concat(k.cpi.list.map(function (x) { return { title: k.cpi.title + ' ' + x.name.toLowerCase() + ' (MoM)', right: kPct(x.p) }; }));
     return card('Kalshi odds', '<div class="kodds">' + blocks +
       '<div><h4>Your positions</h4>' + rows(held, 'No open positions.') + '<h4 style="margin-top:14px">Macro</h4>' + rows(macro, 'No open Fed or CPI markets.') + '</div></div>' +
+      kalshiVsOptions(k.options) +
       '<div class="dim" style="margin-top:10px;font-size:12px">Kalshi mid prices (between bid and ask), updated ' + ago(k.at) + ' ago. Index odds are for the S&amp;P 500 / Nasdaq-100 at 4 PM ET; SPY and QQQ track them.</div>', 'violet');
   }
 
