@@ -3180,17 +3180,50 @@ var CRPage = {
         type:'textarea', value:serialize(t[name]), help:'One per line. Title | skill ID (optional) | level 1–4 | category | source. Enter only verified requirements.' });
     });
     var ids = CRPage.view.skills.map(function (s) { return s.id; }).join(', ');
-    OS.ui.modal(t.id ? 'Edit career target' : 'Add career target', '<p class="dim">Skill IDs: ' + esc(ids) + '</p>' +
+    OS.ui.modal(t.id ? 'Edit career target' : 'Add career target',
+      '<details><summary>Extract requirements from a job posting</summary><form class="os-form" id="cr-posting" ' +
+      'onsubmit="event.preventDefault();CRPage.extractPosting(this)"><label>Job posting<textarea name="posting" required maxlength="20000" ' +
+      'oninput="this.form.querySelector(\'.cr-posting-preview\').replaceChildren()"></textarea></label>' +
+      '<button class="os-btn" type="submit">Preview requirements</button><div class="cr-posting-preview" aria-live="polite"></div></form></details>' +
+      '<p class="dim">Skill IDs: ' + esc(ids) + '</p>' +
       OS.ui.form('cr-target', fields, 'Save target', 'CRPage.saveTarget(this)'));
     CRPage.editing = t;
+  },
+  extractPosting: function (form) {
+    var posting = form.elements.posting.value, preview = form.querySelector('.cr-posting-preview');
+    preview.replaceChildren();
+    return CRPage.run(form, 'extractPosting', { posting:posting }, function (result) {
+      if (!form.isConnected || form.elements.posting.value !== posting) return;
+      var rows = ['required','preferred'].map(function (group) {
+        return result[group].map(function (r) {
+          return '<li><b>' + esc(r.title) + '</b> <span class="dim">(' + group + ')</span><br><q>' + esc(r.source) + '</q></li>';
+        }).join('');
+      }).join('');
+      preview.innerHTML = (rows ? '<ul class="cr-list">' + rows + '</ul><button class="os-btn" type="button">Add to target draft</button>' :
+        '<p class="dim">No dictionary matches found. You can enter requirements manually below.</p>') +
+        (result.skipped ? '<p class="dim">Some source sentences were too long. Review those requirements manually.</p>' : '');
+      if (rows) preview.querySelector('button').onclick = function () {
+        var target = document.getElementById('cr-target');
+        ['required','preferred'].forEach(function (group) {
+          var field = target.elements[group];
+          var lines = field.value.split('\n').filter(function (line) { return line.trim(); });
+          result[group].forEach(function (r) {
+            var line = [r.title, r.skillId, r.level, r.category, r.source].join(' | ');
+            if (lines.indexOf(line) < 0) lines.push(line);
+          });
+          field.value = lines.join('\n');
+        });
+        preview.textContent = 'Added to the draft. Edit the requirements below before saving.';
+      };
+    });
   },
   saveTarget: function (form) {
     var a = OS.ui.read(form.id), t = CRPage.editing;
     a.id = t.id; a.rev = t.rev;
     ['required','preferred'].forEach(function (k) {
       a[k] = a[k].split('\n').filter(function (line) { return line.trim(); }).map(function (line) {
-        var p = line.split('|').map(function (x) { return x.trim(); });
-        return { title:p[0], skillId:p[1] || '', level:p[2] ? Number(p[2]) : 3, category:p[3] || '', source:p.slice(4).join(' | ') };
+        var p = (line.match(/^([^|]*)(?:\|([^|]*))?(?:\|([^|]*))?(?:\|([^|]*))?(?:\|(.*))?$/) || []).slice(1).map(function (x) { return (x || '').trim(); });
+        return { title:p[0], skillId:p[1] || '', level:p[2] ? Number(p[2]) : 3, category:p[3] || '', source:p[4] || '' };
       });
     });
     return CRPage.run(form, 'saveTarget', a);
@@ -3553,7 +3586,7 @@ var AUPage = {
         if (type==='triggerType') options=Object.keys(cat.triggers);
         if (type==='actionType') options=Object.keys(cat.actions);
         if (type==='weekday') {options=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']; helper='Leave blank to run daily.';}
-        if (type==='beforeDate') helper='Optional date on which the schedule stops.';
+        if (type==='optionalDate') helper=k==='on'?'Optional single run date.':'Optional date on which the schedule stops.';
         if (type==='optionalPath') helper='Optional field from the previous node to append to the notification.';
         if (type==='dateTime') helper='Use an ISO time with an offset, such as 2026-12-15T14:00:00-06:00.';
         if (type==='path') helper='Use a dotted input path or $ for the whole input.';
@@ -3567,7 +3600,7 @@ var AUPage = {
         } else if (['json','long'].includes(type) || k==='body') {
           field='<textarea id="os-f-au-node-' + k + '" name="' + k + '">' + esc(type==='json' ? (val ? JSON.stringify(val,null,2) : '{}') : (val || '')) + '</textarea>';
         } else {
-          field='<input id="os-f-au-node-' + k + '" name="' + k + '" type="' + (['minutes','days','limit'].includes(type)?'number':type==='clock'?'time':type==='beforeDate'?'date':'text') +
+          field='<input id="os-f-au-node-' + k + '" name="' + k + '" type="' + (['minutes','days','limit'].includes(type)?'number':type==='clock'?'time':type==='optionalDate'?'date':'text') +
             '" value="' + esc(val==null?'':val) + '">';
         }
         return '<label>' + esc(AUPage.label(k)) + field + (helper ? '<small class="dim">' + esc(helper) + '</small>' : '') + '</label>';
@@ -7044,6 +7077,9 @@ var TS = (function () {
   .tup-paper h4 { font-size:1em; line-height:1.18; }
   .tup-block { break-inside:avoid; margin:0 0 .74em; }
   .tup-block p { margin:.13em 0; }
+  .tup-fixes { border:1px solid var(--rule); padding:.55em; break-inside:avoid; }
+  .tup-fixes li { margin:.22em 0; }
+  .tup-fixes ul { margin:.35em 0 0; padding-left:1.2em; }
   .tup-paper .tup-cite { color:var(--subtle); display:block; font-size:.85em; line-height:1.2; }
   .tup-paper pre { background:var(--code); padding:.35em .5em; border-left:2px solid var(--rule); white-space:pre-wrap; font: .88em/1.24 Consolas,monospace; }
   @media screen and (max-width:630px) { .tup-columns { columns:1; } }
@@ -7067,6 +7103,7 @@ var TS = (function () {
       font-size:10pt; line-height:1.23; orphans:2; widows:2;
     }
     .tup-paper + .tup-paper { break-before:page; }
+    #tup-document[data-edition="1"] .tup-paper { font-size:9pt; line-height:1.2; }
     #tup-document[data-edition="2"] .tup-paper { font-size:8.5pt; line-height:1.2; }
     #tup-document[data-edition="4"] .tup-paper { font-size:9.5pt; }
   }
@@ -7102,6 +7139,9 @@ var TS = (function () {
             (!i && m.feedback ? ' · ' + esc(m.feedback) : '') + '</p>';
         }).join(''));
       }).join('') : block('', '<p>No classified mistakes in your practice history yet.</p>'));
+      if (s.kind === 'quick-fixes') return '<section class="tup-block tup-fixes">' + heading + '<ul>' + s.rows.map(function (r) {
+        return '<li><b>' + esc(r[0]) + '</b> ' + esc(r[1]) + '</li>';
+      }).join('') + '</ul></section>';
       if (s.kind === 'flow') return heading + s.rows.map(function (r) {
         return block(r[0],'<p>' + esc(r[1]) + '</p>');
       }).join('');
@@ -7118,16 +7158,17 @@ var TS = (function () {
     }
     function render() {
       var prefs = OS.state.tupPrefs || (OS.state.tupPrefs = {pages:4,weakFirst:false,paper:'Letter'});
-      var st = OS.load('tutor.printNotes',{topicId:'sta301',pages:prefs.pages,weakFirst:prefs.weakFirst});
+      var st = OS.load('tutor.printNotes',{topicId:'sta301',pages:prefs.pages,weakFirst:prefs.pages !== 1 && prefs.weakFirst});
       function option(value,selected) {
         return '<option' + (value === selected ? ' selected' : '') + '>' + value + '</option>';
       }
-      return '<div class="tup-controls"><label><span id="tup-pages-label">Pages</span> <select aria-labelledby="tup-pages-label" class="sel" data-pref="pages">' +
+      return '<div class="tup-controls"><label><span id="tup-pages-label">Edition</span> <select aria-labelledby="tup-pages-label" class="sel" data-pref="pages">' +
+        '<option value="1"' + (prefs.pages === 1 ? ' selected' : '') + '>Formula + function card (1 page)</option>' +
         [2,4,8].map(function (n) { return option(n,prefs.pages); }).join('') +
         '</select></label><label><span id="tup-paper-label">Paper</span> <select aria-labelledby="tup-paper-label" class="sel" data-pref="paper">' +
         ['Letter','A4'].map(function (p) { return option(p,prefs.paper); }).join('') +
-        '</select></label><label><input type="checkbox" data-pref="weakFirst"' + (prefs.weakFirst ? ' checked' : '') +
-        '> My weak spots first</label><button type="button" class="os-btn" data-tup-print' +
+        '</select></label>' + (prefs.pages === 1 ? '' : '<label><input type="checkbox" data-pref="weakFirst"' +
+        (prefs.weakFirst ? ' checked' : '') + '> My weak spots first</label>') + '<button type="button" class="os-btn" data-tup-print' +
         (st.data ? '' : ' disabled') + '>Print</button></div>' +
         (st.loading && !st.data ? '<p role="status">Building your exam notes…</p>' :
           OS.ui.view(st,function (doc) { return preview(doc,prefs.paper); }));
@@ -7329,12 +7370,21 @@ var TS = (function () {
     ['skills','summary','analytics','plan','printNotes'].forEach(function (name) { OS.invalidate('tutor.' + name); });
   }
 
+  function explainError(item, verdict) {
+    if (verdict.indexOf('R: ') !== 0) return '';
+    var error = (item.errors || []).find(function (row) {
+      return new RegExp(row.pattern,'i').test(verdict.slice(3));
+    });
+    return error ? error.fix : 'Use the R message to find the failing line, then run that line on its own.';
+  }
+
   async function check() {
     if (state.pending) return saveAttempt();
     var item = state.item;
     var verdict = await runBounded(runtime.evalRString(gradeCode(item,state.code)));
     state.canInterpret = verdict === 'match';
-    state.feedback = verdict === 'match' ? 'Your result matches.' : verdict;
+    var fix = explainError(item,verdict);
+    state.feedback = verdict === 'match' ? 'Your result matches.' : verdict + (fix ? ' Try this: ' + fix : '');
     state.pending = {
       itemId:item.id, response:verdict === 'match' ? 'match' : 'retry', confidence:Number(state.confidence),
       elapsedMs:Math.min(3600000,Date.now() - state.started), mode:item.review ? 'review' : 'practice',
@@ -7461,8 +7511,11 @@ var TS = (function () {
       result.items.map(function (item,index) {
         var answer = result.answers[index];
         var status = !answer ? 'Skipped' : answer.verdict === 'match' ? 'Matched' : answer.verdict;
+        var fix = answer && explainError(item,answer.verdict);
         return '<details><summary>' + esc(item.title + ' · ' + status) + '</summary><pre><code>' +
-          esc(item.solution) + '</code></pre><p>' + esc(item.interpretation.question) + '</p>' +
+          esc(item.solution) + '</code></pre>' +
+          (fix ? '<p>' + esc(fix) + '</p>' : '') +
+          '<p>' + esc(item.interpretation.question) + '</p>' +
           (answer && answer.interpretation ? '<p>Your answer: ' + esc(answer.interpretation) + '</p>' : '') +
           '<p>Reference answer: ' + esc(item.interpretation.answer) + '</p></details>';
       }).join('') + '</div>';
@@ -7485,6 +7538,10 @@ var TS = (function () {
         '<p class="dim">3 exercises · 20 minutes · feedback after the drill</p>') + drillResults(state.drillResult) +
         (item ? '<h4>' + esc(item.title) + (item.review ? ' · Review' : '') + '</h4><p>' + esc(item.task) +
           '</p>' + preview(item.data) +
+          (!drill && item.errors ? '<details><summary>Common errors for this exercise</summary><ul>' +
+          item.errors.filter(function (row) { return row.common; }).map(function (row) {
+            return '<li><strong>' + esc(row.title) + '</strong> ' + esc(row.fix) + '</li>';
+          }).join('') + '</ul></details>' : '') +
           '<label>Exercise R code<textarea id="rlab-code" class="rlab-code" spellcheck="false" maxlength="12000"' + (drill && state.canInterpret ? ' readonly' : '') + ' placeholder="# Return the result in your last expression.">' + esc(state.code) + '</textarea></label>' +
           (drill ? '<div class="rlab-actions">' + button('Submit code','drillCheck',!ready || state.canInterpret) + '</div>' :
           '<label>Confidence<select id="rlab-confidence"><option value="">Select confidence</option>' + options([
