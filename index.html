@@ -3010,10 +3010,10 @@ var CRPage = {
   }); },
   roadmap: function (v) {
     var n = v.milestones.filter(function (m) { return m.status === 'completed'; }).length;
-    return '<p>' + n + ' of ' + v.milestones.length + ' recorded milestones completed. Suggested work recalculates from your evidence and study hours.</p>' +
+    return '<p>' + n + ' of ' + v.milestones.length + ' recorded milestones completed. Suggested work recalculates from your evidence and study hours. Each pathway is an independent plan using the same weekly budget.</p>' +
       '<div class="cr-steps">' + v.roadmap.map(function (h) { return CRPage.panel(h.name,h.items.length ? '<ul class="cr-list">' +
         h.items.map(function (m) {
-          return '<li>' + esc(m.title) + '<br><span class="dim">' + esc([m.kind,m.due,m.hours ? m.hours + ' h' : '',m.source,m.note,m.missesApplicationWindow ? 'Extends beyond the application deadline' : ''].filter(Boolean).join(' · ')) +
+          return '<li>' + esc(m.title) + '<br><span class="dim">' + esc([m.kind,m.pathway,m.due,m.hours ? m.hours + ' h' : '',m.source,m.note,m.missesApplicationWindow ? 'Extends beyond the application deadline' : ''].filter(Boolean).join(' · ')) +
             '</span>' + (m.status === 'open' ? '<br><button class="os-btn" data-id="' + esc(m.id) +
               '" onclick="CRPage.complete(this)">Mark complete</button>' : m.status === 'completed' ? ' ' + OS.ui.badge('Complete','ok') : '') + '</li>';
         }).join('') + '</ul>' : OS.ui.empty('No work in this horizon.')); }).join('') + '</div>';
@@ -3038,9 +3038,40 @@ var CRPage = {
         s.projected + (s.coveredByBudget ? '' : ' · beyond budget')) + '</li>'; }).join('') + '</ul><h3>Assumptions and trade-offs</h3><ul class="cr-list">' +
       r.assumptions.concat(r.advantages,r.disadvantages).map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
   },
+  activityView: function () {
+    return OS.ui.view(OS.load('career.activityCandidates'),function (data) {
+      var errors = data.errors.map(function (message) { return '<p class="os-err">' + esc(message) + '</p>'; }).join('');
+      var result = CRPage.importResult ? '<p role="status">' + esc(CRPage.importResult) + '</p>' : '';
+      var history = data.history.length ? '<h3>Imported evidence</h3>' + data.history.map(function (r) {
+        return '<details class="cr-section"><summary>' + esc(r.title + ' · ' + r.type + ' · ' + r.date) + '</summary><p>' + esc(r.notes) + '</p></details>';
+      }).join('') : '';
+      if (!data.rows.length) return errors + result + OS.ui.empty('No dated internships or outreach records are available to import.') + history;
+      var rows = data.rows.map(function (r) {
+        return '<tr><td><label><input type="checkbox" class="cr-activity-check" value="' + esc(r.id) +
+          '" aria-label="Select ' + esc(r.title + ' ' + r.type) + '"' + (r.imported ? ' disabled' : '') + '> ' +
+          (r.imported ? 'Imported' : 'Select') + '</label></td><td><b>' + esc(r.title) + '</b><br>' + esc(r.detail) + '</td>' +
+          '<td>' + esc(r.type === 'application' ? 'Application' : 'Outreach') + '</td><td>' + esc(r.stage) + '</td>' +
+          '<td>' + esc(r.date) + '<br><span class="dim">' + esc(r.dateBasis) + '</span></td></tr>';
+      }).join('');
+      return errors + result + '<p>Import up to 50 selected records as recruiting history. Applications and outreach do not change skill levels.</p>' +
+        '<form id="cr-activity" class="os-form" onsubmit="event.preventDefault();CRPage.importActivity(this)">' +
+        '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th scope="col">Import</th><th scope="col">Organization</th>' +
+        '<th scope="col">Activity</th><th scope="col">Dashboard status</th><th scope="col">Date (CT)</th></tr></thead><tbody>' +
+        rows + '</tbody></table></div><p class="dim">Showing ' + data.rows.length + ' of ' + data.total +
+        ' dated records.</p><button class="os-btn primary" type="submit">Import selected</button></form>' + history;
+    });
+  },
+  importActivity: function (form) {
+    var ids = Array.from(form.querySelectorAll('.cr-activity-check:checked')).map(function (el) { return el.value; });
+    CRPage.importResult = '';
+    return CRPage.run(form,'importActivity',{ids:ids},function (result) {
+      CRPage.importResult = result.added + ' imported. ' + result.skipped + ' already imported.';
+      OS.invalidate('career.');
+    });
+  },
   scenarioForm: function (v) {
     if (!v.targets.length) return OS.ui.empty('Add a target to model a pathway.');
-    return '<form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
+    return '<p>Model skills, study time, and an earlier cutoff. Degree plans and internship types are not modeled as separate pathways.</p><form class="os-form" id="cr-scenario" onsubmit="event.preventDefault();CRPage.simulate(this)"><label>Career target<select name="targetId">' +
       v.targets.map(function (t) { return '<option value="' + esc(t.id) + '">' + esc(t.company + ' · ' + t.position) + '</option>'; }).join('') +
       '</select></label><label>Hours per week<input name="hoursPerWeek" type="number" min="1" max="80" value="' +
       esc(v.settings.hoursPerWeek || 5) + '" required></label><label>Weeks available<input type="number" name="weeks" min="1" max="260" value="12" required></label>' +
@@ -3051,11 +3082,12 @@ var CRPage = {
   }
 };
 OS.register({ id:'career',name:'Career',order:11,render:function (tab) {
+  var nav = '<nav class="os-row cr-controls" aria-label="Career views">' + [
+      ['','Overview'],['pathways','Pathways'],['skills','Skill tree'],['roadmap','Roadmap'],['scenario','Scenarios'],['activity','Import activity']
+    ].map(function (r) { return '<a class="os-btn' + ((tab || '') === r[0]?' primary':'') + '" href="#/os/career' + (r[0]?'/'+r[0]:'') + '">' + r[1] + '</a>'; }).join('') + '</nav>';
+  if (tab === 'activity') return nav + CRPage.panel('Import recruiting activity',CRPage.activityView());
   return OS.ui.view(OS.load('career.dashboard'),function (v) {
     CRPage.view = v;
-    var nav = '<nav class="os-row cr-controls" aria-label="Career views">' + [
-      ['','Overview'],['pathways','Pathways'],['skills','Skill tree'],['roadmap','Roadmap'],['scenario','Scenarios']
-    ].map(function (r) { return '<a class="os-btn' + ((tab || '') === r[0]?' primary':'') + '" href="#/os/career' + (r[0]?'/'+r[0]:'') + '">' + r[1] + '</a>'; }).join('') + '</nav>';
     var controls = '<div class="os-row cr-controls"><button class="os-btn primary" onclick="CRPage.targetForm()">Add target</button>' +
       '<button class="os-btn" onclick="CRPage.evidenceForm()">Add evidence</button><button class="os-btn" onclick="CRPage.milestoneForm()">Add milestone</button>' +
       '<button class="os-btn" onclick="CRPage.settingsForm()">Roadmap settings</button></div>';
@@ -3158,7 +3190,7 @@ var AUPage = {
         if (type==='actionType') options=Object.keys(cat.actions);
         if (type==='dateTime') helper='Use an ISO time with an offset, such as 2026-12-15T14:00:00-06:00.';
         if (type==='path') helper='Use a dotted input path or $ for the whole input.';
-        if (type==='secret') helper='Optional API Hub secret name. Leave blank for a public request.';
+        if (type==='secret') helper='For authenticated calls, first bind the secret to this exact HTTPS host in API Hub > Custom APIs. Leave blank for a public request.';
         if (type==='key' && k==='name') options=cat.scripts;
         if (k==='workflowId') helper='Use the ID of an active manual workflow. Each input item queues a separate execution.';
         if (options) {
@@ -3509,6 +3541,1917 @@ OS.command({id:'automation.open',title:'Open automation workflows',group:'Naviga
   run:function(){location.hash='#/os/automation';}});
 OS.command({id:'automation.new',title:'Create an automation workflow',group:'Actions',keywords:'automation visual builder',level:'internal',
   run:function(){AUPage.start();}});
+</script>
+
+<script>
+// Pure STA301 numerical and practice engine. This source is also loaded by the browser.
+var TS = (function () {
+  'use strict';
+
+  // DLMF 8.7, 8.9 and 8.17 describe the incomplete gamma and beta expansions.
+  var EPS = 1e-14, TINY = 1e-300, MAX_ITER = 1000;
+  var LANCZOS = [676.5203681218851, -1259.1392167224028, 771.3234287776531,
+    -176.6150291621406, 12.507343278686905, -0.13857109526572012, 9.984369578019572e-6, 1.5056327351493116e-7];
+  function finite(x) { return typeof x === 'number' && isFinite(x); }
+  function numeric(x, label) {
+    if (typeof x !== 'number' || isNaN(x)) throw new RangeError(label + ' must be numeric');
+    return x;
+  }
+  function positive(x, label) {
+    if (!finite(x) || x <= 0) throw new RangeError(label + ' must be positive and finite');
+    return x;
+  }
+  function probability(p) {
+    if (!finite(p) || p < 0 || p > 1) throw new RangeError('Probability must be between 0 and 1');
+    return p;
+  }
+  function integer(x) { return finite(x) && Math.floor(x) === x; }
+  function trialCount(n) {
+    if (!integer(n) || n < 0 || n > 1000000) throw new RangeError('Number of trials must be an integer from 0 to 1,000,000');
+  }
+  function log1p(x) {
+    var y = 1 + x;
+    return y === 1 ? x : Math.log(y) * x / (y - 1);
+  }
+  function clamp01(x) { return Math.max(0, Math.min(1, x)); }
+  function safeDenom(x) { return Math.abs(x) < TINY ? (x < 0 ? -TINY : TINY) : x; }
+  function logGamma(x) {
+    if (x < 0.5) return Math.log(Math.PI) - Math.log(Math.sin(Math.PI * x)) - logGamma(1 - x);
+    var shifted = x - 1, base = 0.9999999999998099;
+    LANCZOS.forEach(function (c, i) { base += c / (shifted + i + 1); });
+    var scale = shifted + LANCZOS.length - 0.5;
+    return 0.5 * Math.log(2 * Math.PI) + (shifted + 0.5) * Math.log(scale) - scale + Math.log(base);
+  }
+  function gammaProbability(a, x, upper) {
+    if (x <= 0) return upper ? 1 : 0;
+    if (x === Infinity) return upper ? 0 : 1;
+    var scale = Math.exp(a * Math.log(x) - x - logGamma(a)), i;
+    if (x < a + 1) {
+      var term = 1 / a, total = term;
+      for (i = 1; i <= MAX_ITER; i++) {
+        term *= x / (a + i);
+        total += term;
+        if (Math.abs(term) <= Math.abs(total) * EPS) {
+          var lower = clamp01(scale * total);
+          return upper ? 1 - lower : lower;
+        }
+      }
+    } else {
+      var b = x + 1 - a, c = 1 / TINY, d = 1 / safeDenom(b), fraction = d;
+      for (i = 1; i <= MAX_ITER; i++) {
+        var an = i * (a - i);
+        b += 2;
+        d = 1 / safeDenom(an * d + b);
+        c = safeDenom(b + an / c);
+        var delta = d * c;
+        fraction *= delta;
+        if (Math.abs(delta - 1) <= EPS) {
+          var tail = clamp01(scale * fraction);
+          return upper ? tail : 1 - tail;
+        }
+      }
+    }
+    throw new RangeError('Incomplete gamma did not converge');
+  }
+  function betaFraction(a, b, x) {
+    var c = 1, d = 1 / safeDenom(1 - (a + b) * x / (a + 1)), fraction = d;
+    for (var i = 1; i <= MAX_ITER; i++) {
+      var twice = 2 * i;
+      var first = i * (b - i) * x / ((a + twice - 1) * (a + twice));
+      d = 1 / safeDenom(1 + first * d);
+      c = safeDenom(1 + first / c);
+      fraction *= c * d;
+      var second = -(a + i) * (a + b + i) * x / ((a + twice) * (a + twice + 1));
+      d = 1 / safeDenom(1 + second * d);
+      c = safeDenom(1 + second / c);
+      var delta = c * d;
+      fraction *= delta;
+      if (Math.abs(delta - 1) <= EPS) return fraction;
+    }
+    throw new RangeError('Incomplete beta did not converge');
+  }
+  function betaProbability(a, b, x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    var scale = Math.exp(logGamma(a + b) - logGamma(a) - logGamma(b) + a * Math.log(x) + b * log1p(-x));
+    if (x < (a + 1) / (a + b + 2)) return clamp01(scale * betaFraction(a, b, x) / a);
+    return clamp01(1 - scale * betaFraction(b, a, 1 - x) / b);
+  }
+  function normalTail(z) { return 0.5 * gammaProbability(0.5, z * z / 2, true); }
+  function normalCdf(x, mu, sd) {
+    mu = mu == null ? 0 : mu;
+    sd = sd == null ? 1 : sd;
+    if (!finite(mu)) throw new RangeError('Mean must be finite');
+    var z = (numeric(x, 'Normal observation') - mu) / positive(sd, 'Standard deviation');
+    return z <= 0 ? normalTail(z) : 1 - normalTail(z);
+  }
+  function positiveQuantile(target, upper, tail, start) {
+    var lo = 0, hi = Math.max(start || 1, 1);
+    function below(x) { return upper ? tail(x) > target : tail(x) < target; }
+    while (below(hi)) {
+      lo = hi;
+      hi *= 2;
+      if (!isFinite(hi)) return Infinity;
+    }
+    for (var i = 0; i < 180; i++) {
+      var mid = lo + (hi - lo) / 2;
+      if (mid === lo || mid === hi) break;
+      if (below(mid)) lo = mid;
+      else hi = mid;
+    }
+    return lo + (hi - lo) / 2;
+  }
+  function symmetricInverse(p, tail) {
+    probability(p);
+    if (p === 0) return -Infinity;
+    if (p === 1) return Infinity;
+    if (p === 0.5) return 0;
+    var mag = positiveQuantile(Math.min(p, 1 - p), true, tail, 1);
+    return p < 0.5 ? -mag : mag;
+  }
+  function normalInv(p, mu, sd) {
+    mu = mu == null ? 0 : mu;
+    sd = sd == null ? 1 : sd;
+    if (!finite(mu)) throw new RangeError('Mean must be finite');
+    return mu + positive(sd, 'Standard deviation') * symmetricInverse(p, normalTail);
+  }
+  function tMagnitudeTail(x, df) {
+    if (x === 0) return 0.5;
+    if (x === Infinity) return 0;
+    var ratio = (x / Math.sqrt(df)) * (x / Math.sqrt(df));
+    // The center formula retains small offsets instead of rounding 1/(1+ratio) to one.
+    if (x < 1) return 0.5 * (1 - betaProbability(0.5, df / 2, ratio / (1 + ratio)));
+    return 0.5 * betaProbability(df / 2, 0.5, 1 / (1 + ratio));
+  }
+  function tCdf(x, df) {
+    positive(df, 'Degrees of freedom');
+    numeric(x, 't statistic');
+    var tail = tMagnitudeTail(Math.abs(x), df);
+    return x <= 0 ? tail : 1 - tail;
+  }
+  function tInv(p, df) {
+    positive(df, 'Degrees of freedom');
+    return symmetricInverse(p, function (x) { return tMagnitudeTail(x, df); });
+  }
+  function chiSquareCdf(x, df) {
+    return gammaProbability(positive(df, 'Degrees of freedom') / 2, numeric(x, 'Chi-square statistic') / 2, false);
+  }
+  function unsignedInverse(p, lower, upper, start) {
+    probability(p);
+    if (p === 0) return 0;
+    if (p === 1) return Infinity;
+    return p <= 0.5 ? positiveQuantile(p, false, lower, start) : positiveQuantile(1 - p, true, upper, start);
+  }
+  function chiSquareInv(p, df) {
+    positive(df, 'Degrees of freedom');
+    return unsignedInverse(p, function (x) { return gammaProbability(df / 2, x / 2, false); },
+      function (x) { return gammaProbability(df / 2, x / 2, true); }, df);
+  }
+  function fProbability(x, d1, d2, upper) {
+    if (x <= 0) return upper ? 1 : 0;
+    if (x === Infinity) return upper ? 0 : 1;
+    var r = x / (d2 / d1), a = d1 / 2, b = d2 / 2;
+    if (r < 1) {
+      var lower = betaProbability(a, b, r / (1 + r));
+      return upper ? 1 - lower : lower;
+    }
+    var tail = betaProbability(b, a, 1 / (1 + r));
+    return upper ? tail : 1 - tail;
+  }
+  function fCdf(x, d1, d2) {
+    return fProbability(numeric(x, 'F statistic'), positive(d1, 'Numerator degrees of freedom'),
+      positive(d2, 'Denominator degrees of freedom'), false);
+  }
+  function fInv(p, d1, d2) {
+    positive(d1, 'Numerator degrees of freedom'); positive(d2, 'Denominator degrees of freedom');
+    return unsignedInverse(p, function (x) { return fProbability(x, d1, d2, false); },
+      function (x) { return fProbability(x, d1, d2, true); }, 1);
+  }
+  function binomialPmf(k, n, p) {
+    trialCount(n); probability(p); numeric(k, 'Success count');
+    if (!integer(k) || k < 0 || k > n) return 0;
+    if (p === 0) return k === 0 ? 1 : 0;
+    if (p === 1) return k === n ? 1 : 0;
+    return clamp01(Math.exp(logGamma(n + 1) - logGamma(k + 1) - logGamma(n - k + 1) + k * Math.log(p) + (n - k) * log1p(-p)));
+  }
+  function binomialCdf(k, n, p) {
+    trialCount(n); probability(p); numeric(k, 'Success count');
+    k = Math.floor(k);
+    if (k < 0) return 0;
+    if (k >= n || p === 0) return 1;
+    if (p === 1) return 0;
+    return k + 1 > (n + 1) * p ? 1 - betaProbability(k + 1, n - k, p) : betaProbability(n - k, k + 1, 1 - p);
+  }
+
+  var api = { normalCdf: normalCdf, normalInv: normalInv, tCdf: tCdf, tInv: tInv,
+    chiSquareCdf: chiSquareCdf, chiSquareInv: chiSquareInv, fCdf: fCdf, fInv: fInv,
+    binomialPmf: binomialPmf, binomialCdf: binomialCdf };
+
+  var rngModulus = 2147483647;
+  function randomFor(seed, id, difficulty) {
+    var input = id + ':' + seed + ':' + difficulty, state = 1;
+    for (var i = 0; i < input.length; i++) state = (state * 131 + input.charCodeAt(i)) % (rngModulus - 1) + 1;
+    return function (lo, hi) {
+      state = state * 48271 % rngModulus;
+      return lo + Math.floor((hi - lo + 1) * state / rngModulus);
+    };
+  }
+  function sum(a) { return a.reduce(function (total, x) { return total + x; }, 0); }
+  function mean(a) { return sum(a) / a.length; }
+  function squares(a, center) { return sum(a.map(function (v) { return Math.pow(v - center, 2); })); }
+  function display(x) { return finite(x) ? String(+x.toFixed(4)) : String(x); }
+  function values(a) { return a.map(display).join(', '); }
+  function number(x, tolerance) { return { type: 'number', value: x, tolerance: tolerance == null ? 0.000050001 : tolerance }; }
+  function choice(id, pairs) {
+    return { type: 'choice', id: id, choices: pairs.map(function (pair) { return { id: pair[0], text: pair[1] }; }) };
+  }
+  function step(prompt, answer, explanation) {
+    return { prompt: prompt, answer: typeof answer === 'number' ? number(answer) : answer, explanation: explanation };
+  }
+  function wrong(answer, code, feedback) { return { answer: answer, code: code, feedback: feedback }; }
+  function graph(type, params, shade, marks) {
+    if (type === 'normal' && params.sigma != null) { params.sd = params.sigma; delete params.sigma; }
+    return { type: type, params: params, shade: shade || [], marks: marks || [] };
+  }
+  function mark(x, label) { return { x: x, label: label }; }
+  function table(headers, rows) { return { type: 'table', headers: headers, rows: rows }; }
+  function region(side, x) {
+    if (side === 'left') return [[null, x]];
+    if (side === 'right') return [[x, null]];
+    return [[null, -Math.abs(x)], [Math.abs(x), null]];
+  }
+  function item(stem, givens, answer, steps, mistakes, visual, skills) {
+    var result = typeof answer === 'number' ? number(answer) : answer;
+    return { stem: stem + (result.type === 'number' ? ' Round to four decimals if needed.' : ''), givens: givens,
+      answer: result, steps: steps, misconceptions: mistakes.filter(function (m) {
+        return result.type === 'number' ? finite(m.answer) && Math.abs(m.answer - result.value) > result.tolerance :
+          result.choices.some(function (c) { return c.id === m.answer && c.id !== result.id; });
+      }), graph: visual || null, relatedSkills: skills || [] };
+  }
+  function responseNumber(x) {
+    if (finite(x)) return x;
+    if (typeof x !== 'string' || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(x.trim())) return NaN;
+    return Number(x);
+  }
+  function check(item, response) {
+    var ans = item && item.answer;
+    if (!ans || ['number', 'choice'].indexOf(ans.type) < 0) throw new Error('Invalid item answer');
+    var tolerance = ans.tolerance == null ? 0.000050001 : ans.tolerance;
+    var received = ans.type === 'number' ? responseNumber(response) : response;
+    function matches(target) {
+      return ans.type === 'number' ? finite(received) && finite(target) && Math.abs(received - target) <= tolerance : received === target;
+    }
+    if (matches(ans.type === 'number' ? ans.value : ans.id)) return { correct: true, misconception: null, feedback: 'Correct.' };
+    var errors = item.misconceptions || [];
+    for (var i = 0; i < errors.length; i++) {
+      if (matches(errors[i].answer)) return { correct: false, misconception: errors[i].code, feedback: errors[i].feedback };
+    }
+    return { correct: false, misconception: null, feedback: ans.type === 'number' && !finite(received) ?
+      'Enter a numerical value.' : 'Check which quantities or tail the question asks for.' };
+  }
+  function eventSide(r, difficulty) {
+    return difficulty < 2 ? 'right' : ['left', 'right', 'two-sided'][r(0, 2)];
+  }
+  function altText(side) { return side === 'left' ? '<' : side === 'right' ? '>' : '≠'; }
+  function tailProbability(statistic, side, df) {
+    function cdf(x) { return df == null ? normalCdf(x) : tCdf(x, df); }
+    if (side === 'left') return cdf(statistic);
+    if (side === 'right') return cdf(-statistic);
+    return Math.min(1, 2 * cdf(-Math.abs(statistic)));
+  }
+  function tailSteps(stat, side, df, p) {
+    var letter = df == null ? 'Z' : 'T';
+    var cut = side === 'left' ? stat : side === 'right' ? -stat : -Math.abs(stat);
+    var base = df == null ? normalCdf(cut) : tCdf(cut, df);
+    return [step('What is the left-tail lookup cutoff?', cut,
+      side === 'left' ? 'Use the observed statistic directly.' : side === 'right' ?
+        'By symmetry, P(' + letter + ' ≥ ' + display(stat) + ') equals the left-tail area at the negated statistic.' :
+        'For a two-sided test use the left tail at −|statistic| and then double it.'),
+    step('What is the p-value?', p, 'The left-tail lookup gives ' + display(base) +
+      (side === 'two-sided' ? '. Double for symmetric extremes.' : '. This is the requested one-tail area.'))];
+  }
+
+  function descriptive(r, d) {
+    var start = r(10, 35), sample = [start, start + r(1, 4), start + 6, start + r(8, 12), start + r(16, 22)];
+    var m = mean(sample), med = sample[2], v = squares(sample, m) / (sample.length - 1);
+    var kind = d === 1 ? (r(0, 1) ? 'mean' : 'median') : ['sample variance', 'sample standard deviation', 'interquartile range'][r(0, 2)];
+    var lower = (sample[0] + sample[1]) / 2, upper = (sample[3] + sample[4]) / 2;
+    var answer, steps, misses;
+    if (kind === 'mean') {
+      answer = m; steps = [step('What is the sum?', sum(sample), 'Add all five observations.'),
+        step('What is the mean?', m, 'Divide the total by five.')];
+      misses = [wrong(med, 'mean-median', 'The middle value is the median. Divide the total by the sample size for the mean.'),
+        wrong(sum(sample), 'sum-not-mean', 'Divide the sum by the number of observations.')];
+    } else if (kind === 'median') {
+      answer = med; steps = [step('What is the middle rank?', 3, 'Five sorted values have a single middle position, (5 + 1)/2.'),
+        step('What value occupies that rank?', med, 'Read the third ordered value.')];
+      misses = [wrong(m, 'mean-median', 'The median is the middle sorted value.'),
+        wrong(sample[1], 'middle-rank', 'Indexing the sample from one, use rank three.')];
+    } else if (kind === 'interquartile range') {
+      answer = upper - lower; steps = [step('Find Q1.', lower, 'Average the two observations below the median.'),
+        step('Find Q3.', upper, 'Average the two observations above the median.'),
+        step('Find the IQR.', answer, 'Subtract Q1 from Q3.')];
+      misses = [wrong(sample[4] - sample[0], 'iqr-range', 'The full range uses the extremes. IQR uses Q3 − Q1.')];
+    } else {
+      answer = kind === 'sample variance' ? v : Math.sqrt(v);
+      steps = [step('Find the sample mean.', m, 'Add the values and divide by five.'),
+        step('Find the squared-deviation total.', squares(sample, m), 'Square each deviation from the mean, then sum.'),
+        step('Find the sample variance.', v, 'Divide by n − 1 = 4.')];
+      if (kind !== 'sample variance') steps.push(step('Find the sample standard deviation.', answer, 'Take the square root of the sample variance.'));
+      misses = [wrong(kind === 'sample variance' ? v * 0.8 : Math.sqrt(v * 0.8), 'use-n-instead-of-n-minus-one', 'For a sample, divide by n − 1.'),
+        wrong(kind === 'sample variance' ? Math.sqrt(v) : v, 'variance-sd', 'Variance is squared units. Standard deviation is the square root of variance.')];
+    }
+    return item('For the ordered sample [' + values(sample) + '], find the ' + kind +
+      (kind === 'interquartile range' ? ' using halves that exclude the median.' : '.'), { sample: sample, statistic: kind },
+      answer, steps, misses, { type: kind === 'interquartile range' ? 'boxplot' : 'dotplot', data: sample });
+  }
+  function zScore(r, d) {
+    var mu = r(30, 85), sd = r(4, 16), x = mu + (r(0, 1) ? -1 : 1) * r(3, 5 + 4 * d), z = (x - mu) / sd;
+    return item('A normal distribution has mean ' + mu + ' and standard deviation ' + sd + '. What is the z-score for x = ' + x + '?',
+      { mean: mu, sd: sd, x: x }, z, [step('Find x − μ.', x - mu, 'Subtract the mean from the observation.'),
+        step('Calculate z.', z, 'Divide the centered value by the standard deviation.')],
+      [wrong(-z, 'reversed-deviation', 'Use x − μ so observations below the mean give negative z.'),
+        wrong((x - mu) / (sd * sd), 'variance-in-denominator', 'Divide by the standard deviation, not the variance.')],
+      graph('normal', { mu: mu, sigma: sd }, [], [mark(x, 'x'), mark(mu, 'mean')]));
+  }
+  function normalProblem(r, d, inverse) {
+    var mu = r(30, 98), sd = r(4, 18);
+    var z = r(4, 20) / 10 * (r(0, 1) ? 1 : -1), a = mu + sd * z, mode = d === 1 ? 'below' : ['below','above','between'][r(0, 2)];
+    if (inverse) {
+      var p = r(15, 92) / 100, quantile = normalInv(p, mu, sd);
+      return item('X has a normal distribution with mean ' + mu + ' and SD ' + sd + '. Find x such that P(X ≤ x) = ' + display(p) + '.',
+        { mu: mu, sigma: sd, leftProbability: p }, quantile,
+        [step('Find the standard normal percentile z.', normalInv(p), 'Take the inverse standard normal CDF at the stated left-tail probability.'),
+          step('Convert z back to the original units.', quantile, 'Use x = μ + σz.')],
+        [wrong(normalInv(p), 'left-in-z-units', 'The question asks for x in original units. Multiply z by σ and add μ.'),
+          wrong(normalInv(1 - p, mu, sd), 'opposite-tail', 'The probability supplied is already the left tail.')],
+        graph('normal', { mu: mu, sigma: sd }, [[null, quantile]], [mark(quantile, 'percentile')]), ['z-score']);
+    }
+    var b = a + sd * r(5, 11) / 10;
+    var lower = normalCdf(a, mu, sd), upper = normalCdf(b, mu, sd);
+    var answer = mode === 'above' ? 1 - lower : mode === 'between' ? upper - lower : lower;
+    var stem = 'X is normal with mean ' + mu + ' and SD ' + sd + '. Find ' +
+      (mode === 'between' ? 'P(' + display(a) + ' < X < ' + display(b) + ').' :
+        'P(X ' + (mode === 'above' ? '>' : '<') + ' ' + display(a) + ').');
+    var work = [step('Find z at x = ' + display(a) + '.', z, 'Use z = (x − μ)/σ.')];
+    if (mode === 'between') work.push(step('Find z at the upper endpoint.', (b - mu) / sd, 'Standardize the second endpoint using the same mean and SD.'));
+    work.push(step('Find the requested probability.', answer, mode === 'above' ? 'Subtract Φ(z) from 1.' :
+      mode === 'between' ? 'Subtract the lower endpoint’s left-tail area from the upper endpoint’s left-tail area.' : 'Read the standard normal CDF at z.'));
+    return item(stem, { mu: mu, sigma: sd, lower: a, upper: mode === 'between' ? b : null, mode: mode }, answer, work,
+      [wrong(1 - answer, 'opposite-tail', 'Shade only the area requested in the probability statement.'),
+        wrong(mode === 'between' ? upper : lower, 'used-one-endpoint', 'Use the requested interval and account for both boundaries when relevant.')],
+      graph('normal', { mu: mu, sigma: sd }, mode === 'between' ? [[a, b]] : mode === 'above' ? [[a, null]] : [[null, a]],
+        mode === 'between' ? [mark(a, 'lower'), mark(b, 'upper')] : [mark(a, 'cutoff')]), ['z-score']);
+  }
+  function binomial(r, d, mode) {
+    var n = mode === 'approx' ? r(55, 100 + d * 10) : r(8, 15 + d * 3);
+    var p = r(2, 7) / 10, k = Math.max(1, Math.min(n - 1, Math.round(n * p) + r(1, Math.max(2, d))));
+    var right = mode !== 'pmf' && d > 1 && r(0, 1), cutoff = right ? k - 0.5 : k + 0.5;
+    var sd = Math.sqrt(n * p * (1 - p)), mu = n * p;
+    var exact = right ? betaProbability(k, n - k + 1, p) : binomialCdf(k, n, p);
+    var answer = mode === 'pmf' ? binomialPmf(k, n, p) : mode === 'cdf' ? exact :
+      right ? normalCdf((mu - cutoff) / sd) : normalCdf(cutoff, mu, sd);
+    var stem = 'X counts successes in ' + n + ' independent trials with success probability ' + display(p) + '. Find ' +
+      (mode === 'pmf' ? 'P(X = ' + k : right ? 'P(X ≥ ' + k : 'P(X ≤ ' + k) + ')' +
+      (mode === 'approx' ? ' using a normal approximation with continuity correction.' : '.');
+    var work, misses, visual;
+    if (mode === 'pmf') {
+      work = [step('How many failures occur?', n - k, 'For k successes in n trials, the other n − k trials are failures.'),
+        step('Find the binomial probability mass.', answer, 'Multiply C(n,k) by p^k and (1 − p)^(n − k).')];
+      misses = [wrong(Math.pow(p,k) * Math.pow(1-p,n-k), 'missing-combination', 'Multiply by the number of ways to place the k successes.'),
+        wrong(binomialCdf(k,n,p), 'mass-vs-cdf', 'Exactly k is a single probability mass.')];
+      visual = graph('binomial', { n: n, p: p }, [[k, k]], [mark(k, 'exact count')]);
+    } else if (mode === 'cdf') {
+      work = [step('Find the last count in the left-tail sum.', right ? k - 1 : k,
+        right ? 'For at least k, subtract P(X ≤ k − 1) from one.' : 'For at most k, include the mass at k.'),
+        step('Find the requested cumulative probability.', answer, 'Add the included binomial masses.')];
+      misses = [wrong(binomialPmf(k,n,p), 'mass-vs-cdf', 'A tail contains multiple counts.'),
+        wrong(right ? 1 - binomialCdf(k,n,p) : binomialCdf(k-1,n,p), 'threshold-off-by-one', 'Include k itself.')];
+      visual = graph('binomial', { n: n, p: p }, right ? [[k, n]] : [[0, k]], [mark(k, 'included boundary')]);
+    } else {
+      var z = (cutoff - mu) / sd;
+      work = [step('Find the mean of X.', mu, 'Use np. Here both np and n(1 − p) exceed ten.'),
+        step('Find the normal approximation SD.', sd, 'Use √(np(1 − p)).'),
+        step('Find the continuity-adjusted boundary.', cutoff, right ? 'At least k starts half a unit below k.' : 'At most k ends half a unit above k.'),
+        step('Find the requested normal-tail probability.', answer, 'Standardize the corrected boundary to z = ' + display(z) + ' and use the requested tail.')];
+      misses = [wrong(right ? normalCdf((mu - k) / sd) : normalCdf(k,mu,sd), 'missing-continuity-correction', 'Adjust the integer endpoint by half a count.'),
+        wrong(1-answer, 'opposite-tail', 'Use the same tail as the original count inequality.')];
+      visual = graph('normal', { mu: mu, sigma: sd }, right ? [[cutoff, null]] : [[null, cutoff]], [mark(cutoff, 'corrected boundary')]);
+    }
+    return item(stem, { n:n,p:p,k:k,mode:mode,right:!!right }, answer, work, misses, visual, mode === 'approx' ? ['normal-probability'] : []);
+  }
+  function probabilityProblem(r, d, mode) {
+    var ab = r(12, 34), aOnly = r(10, 26), bOnly = r(8, 19), neither = r(25, 42);
+    var n = ab + aOnly + bOnly + neither, a = ab + aOnly, b = ab + bOnly, union = a + b - ab;
+    var visual = table(['', 'B', 'Not B', 'Total'], [['A', ab, aOnly, a], ['Not A', bOnly, neither, n-a],
+      ['Total', b, n-b, n]]);
+    var given = { both: ab, aOnly: aOnly, bOnly: bOnly, neither: neither, total: n };
+    var intro = 'Among ' + n + ' records, ' + ab + ' have A and B, ' + aOnly + ' have only A, ' + bOnly +
+      ' have only B, and ' + neither + ' have neither. ';
+    if (mode === 'conditional') {
+      var reversed = r(0,1), target = reversed ? 'B' : 'A', condition = reversed ? 'A' : 'B', count = reversed ? a : b;
+      return item(intro + 'Find P(' + target + ' | ' + condition + ').', given, ab / count,
+        [step('How many records meet the given condition?', count, 'Restrict the denominator to records with ' + condition + '.'),
+          step('Find the conditional probability.', ab / count, 'Divide the intersection count by the conditioning count.')],
+        [wrong(ab/n,'unconditional-denominator','Use only records satisfying the given condition.'),
+          wrong(ab/(reversed?b:a),'reverse-conditioned-event','The event following | is the conditioning event.')], visual, ['probability-rules']);
+    }
+    if (mode === 'bayes') {
+      var prior = r(4, 16)/100, sensitivity = r(82, 97)/100, falsePositive = r(5, 18)/100;
+      var trueMass = sensitivity*prior, totalPositive = trueMass+falsePositive*(1-prior), posterior = trueMass/totalPositive;
+      return item('A condition affects ' + display(prior*100) + '% of people. A test is positive in ' + display(sensitivity*100) +
+        '% of those with the condition and ' + display(falsePositive*100) + '% of those without it. What is P(condition | positive)?',
+        { prior:prior,sensitivity:sensitivity,falsePositiveRate:falsePositive }, posterior,
+        [step('Find the joint true-positive probability.', trueMass, 'Multiply P(condition) by P(positive | condition).'),
+          step('Find the total probability of a positive.', totalPositive, 'Add the true-positive and false-positive probabilities across both groups.'),
+          step('Find P(condition | positive).', posterior, 'Divide the joint true-positive probability by the total positive probability.')],
+        [wrong(sensitivity,'inverse-probability','P(positive | condition) has the opposite conditioning direction.'),
+          wrong(trueMass/(trueMass+falsePositive),'forget-base-rate','Weight false positives by the share without the condition.')],
+        table(['Group','Population probability','Positive within group'],[['Has condition',prior,sensitivity],['No condition',1-prior,falsePositive]]),
+        ['conditional-probability']);
+    }
+    var mode2 = d > 1 && r(0,1) ? 'neither' : 'union';
+    var answer = mode2 === 'neither' ? neither/n : union/n;
+    return item(intro + (mode2==='neither'?'Find P(neither A nor B).':'Find P(A or B, including both).'), given, answer,
+      [step('How many records are in A ∪ B?', union, 'Add the counts in A and B, then subtract the overlap counted twice.'),
+        step('Find the requested probability.', answer, mode2==='neither'?'Take the complement of P(A ∪ B).':'Divide the union count by the total.')],
+      [wrong(mode2==='neither'?union/n:(a+b)/n,'overlap-or-complement','The intersection counts once in the union. Neither is the complement of the union.'),
+        wrong(ab/n,'union-vs-intersection','The shared group alone is the intersection, which is different from the requested event.')],visual);
+  }
+
+  function sampling(r, d, mode) {
+    var n = r(7, 11 + d) * r(7, 9 + d);
+    var mu = r(45, 110), sigma = r(5, 22), proportion = mode === 'proportion', p = r(20, 75)/100;
+    var center = proportion ? p : mu, parentSD = proportion ? Math.sqrt(p*(1-p)) : sigma, se = parentSD/Math.sqrt(n);
+    var skewPopulation = [0,1,2,3,4,5,6,7,8,9].map(function(i){return i===9?mu+3*sigma:mu-sigma/3;});
+    var visual = { type:'sampling', parent: proportion ? {dist:'binomial',params:{n:1,p:p}} : mode==='clt' ?
+      {dist:'data',params:{},data:skewPopulation} : {dist:'normal',params:{mu:mu,sd:sigma}}, n:n, statistic:proportion?'proportion':'mean',
+      params:{mu:center,sigma:se} };
+    if (mode==='clt') {
+      var shape = choice('approx-normal',[['approx-normal','The sample mean is approximately normal.'],
+        ['population-normal','The population becomes normal.'],['still-skewed','The sample mean must be as skewed as the population.'],
+        ['uniform','The sample mean is approximately uniform.']]);
+      return item('An i.i.d. sample of size ' + n + ' comes from a right-skewed population with finite mean ' + mu +
+        ' and SD ' + sigma + '. Under the CLT, what shape approximates the sampling distribution of the mean for large n?',
+        { n:n,mu:mu,sigma:sigma,parent:'right-skewed' },shape,
+        [step('What is the sampling mean?',mu,'E(x̄) is the population mean.'),
+          step('What is the sampling standard deviation?',se,'Independent averaging reduces the standard deviation by √n.'),
+          step('Pick the limiting shape.',shape,'The CLT describes the shape of the distribution of the standardized mean, even when individuals are right-skewed.')],
+        [wrong('population-normal','clt-population','The CLT changes the shape of the sampling distribution, not the population.'),
+          wrong('still-skewed','clt-sampling','A mean of many independent finite-variance observations tends toward a normal approximation.')],visual,['sampling-mean']);
+    }
+    var stem = proportion ? 'An i.i.d. Bernoulli sample of size ' + n + ' has population success probability ' + display(p) + '.' :
+      'An i.i.d. sample of size ' + n + ' comes from a normal population with mean ' + mu + ' and SD ' + sigma + '.';
+    var g = proportion ? { n:n,p:p } : { n:n,mu:mu,sigma:sigma };
+    if (d <= 2) {
+      return item(stem + ' Find the standard error of ' + (proportion?'p̂.':'the sample mean.'),g,se,
+        [step('Find the variance of one observation.',parentSD*parentSD,proportion?'A Bernoulli observation has variance p(1 − p).':'Square the population SD.'),
+          step('Find the standard error.',se,'Divide the observation SD by √n.')],
+        [wrong(parentSD/n,'divide-by-n','Divide the standard deviation by √n. Variance is divided by n.'),
+          wrong(parentSD,'population-sd-not-se','Averaging n independent observations reduces the spread.')],visual);
+    }
+    var x = +(center + r(5,17)/10 * se).toFixed(3);
+    var z = (x-center)/se, area = normalCdf(-z);
+    g.threshold = x;
+    visual.shade = [[x,null]];
+    return item(stem + (proportion ? ' Using the normal approximation without a continuity correction, estimate' : ' Find') +
+      ' the probability that ' + (proportion ? 'p̂' : 'x̄') + ' exceeds ' + display(x) + '.',g,area,
+      [step('Find the sampling standard error.',se,'Use the population standard deviation divided by √n.'),
+        step('Standardize the cutoff using the standard error.',z,'Subtract the sampling mean and divide by SE.'),
+        step('Find the right-tail probability.',area,'Read 1 − Φ(z), or equivalently Φ(−z).')],
+      [wrong(normalCdf(z),'opposite-tail','Exceeds means the area to the right.'),
+        wrong(normalCdf((center-x)/parentSD),'ignore-sampling-se','Use the variability of the average, not a single observation.')],visual);
+  }
+
+  function confidenceInterval(r, d, mode) {
+    var n = mode === 'prop' ? r(90, 180) : r(11, 20 + d*5), m = r(24, 100), sd = r(4, 17);
+    var successes = Math.round(n*r(25,75)/100), alpha = [0.1, 0.05, 0.02, 0.01][r(0, Math.min(3,d-1))];
+    var isT = mode==='t', isP = mode==='prop', df = isT ? n-1 : null;
+    var estimate = isP ? successes/n : m;
+    var se = isP ? Math.sqrt(estimate*(1-estimate)/n) : sd/Math.sqrt(n);
+    var critical = isT ? tInv(1-alpha/2,df) : normalInv(1-alpha/2), margin = se*critical;
+    var lo = estimate-margin, hi = estimate+margin, high = r(0,1), answer = high?hi:lo;
+    var g = { n:n,confidence:1-alpha,endpoint:high?'upper':'lower' }, details, work = [];
+    if (isP) {
+      g.successes = successes;
+      details = successes + ' successes out of ' + n + ' independent observations.';
+      work.push(step('Find p̂.',estimate,'Divide successes by sample size.'));
+    } else {
+      g.sampleMean=m; g[isT?'sampleSD':'populationSD']=sd;
+      details = n + ' independent observations from a normal population give x̄ = ' + m + '. ' +
+        (isT?'The sample SD is ':'The known population SD is ') + sd + '.';
+      if (isT) work.push(step('Find the degrees of freedom.',df,'A one-sample t interval uses n − 1.'));
+    }
+    work.push(step('Find the standard error.',se,isP?'Use √(p̂(1 − p̂)/n).':'Divide the available standard deviation by √n.'),
+      step('Find the two-sided critical value.',critical,'Each tail receives α/2. Use the ' + (isT?'t distribution':'standard normal distribution') + '.'),
+      step('Find the requested endpoint.',answer,'The margin is ' + display(margin) + '. The interval is [' + display(lo) + ', ' + display(hi) + '].'));
+    return item(details + ' Find the ' + (high?'upper':'lower') + ' endpoint of the ' + display((1-alpha)*100) +
+      '% two-sided ' + (isP?'Wald interval for the population proportion.':'confidence interval for the population mean.'),g,answer,work,
+      [wrong(high?lo:hi,'wrong-interval-endpoint','Add the margin for the upper bound and subtract it for the lower bound.'),
+        wrong(estimate+(high?1:-1)*se*(isT?tInv(1-alpha,df):normalInv(1-alpha)),'alpha-not-split','A two-sided interval puts α/2 in each tail.'),
+        wrong(estimate+(high?1:-1)*se,'forgot-critical-value','Multiply the standard error by the critical value.')],
+      { type:'ci',estimate:estimate,lo:lo,hi:hi },[isP?'sampling-proportion':'sampling-mean']);
+  }
+
+  function meanTest(r, d, mode) {
+    var n1 = r(12, 21+d*6), n2 = r(14, 29+d*6), sd1 = r(5, 15), sd2 = r(6, 19);
+    var a = r(35, 81), effect = (r(0,1)?1:-1)*r(1, 6+d), b = a-effect;
+    var two = mode==='two-z'||mode==='welch', paired=mode==='paired', useT=mode==='t'||mode==='welch'||paired;
+    var side = eventSide(r,d), df = useT ? n1-1 : null, observed=two?effect:a, nullValue = two||paired?0:b;
+    var se = sd1/Math.sqrt(n1), label=two?'μ1 − μ2':paired?'μd':'μ', detail, g={ mode:mode,tail:side,nullValue:nullValue }, steps=[];
+    if (paired) {
+      var e = Math.abs(effect)+2, scale = r(1,3);
+      var diffs = [-4,-2,-1,0,2,5].map(function (x) { return scale*x+(effect>0?e:-e); });
+      n1 = diffs.length; observed=mean(diffs); sd1=Math.sqrt(squares(diffs,observed)/(n1-1)); df=n1-1; se=sd1/Math.sqrt(n1);
+      g.differences=diffs;
+      detail = 'Independent pairs yield differences (after − before) [' + values(diffs) + ']. Assume the population of differences is normal. ';
+      steps.push(step('Find the mean of the paired differences.',observed,'Average the after-minus-before differences.'),
+        step('Find the sample SD of the differences.',sd1,'Use the sample standard deviation formula on the differences.'));
+    } else if (two) {
+      var v1=sd1*sd1/n1, v2=sd2*sd2/n2;
+      se=Math.sqrt(v1+v2);
+      if (useT) df=(v1+v2)*(v1+v2)/(v1*v1/(n1-1)+v2*v2/(n2-1));
+      var kind = useT?'sample SD':'known population SD';
+      detail='Independent normal samples have n1 = '+n1+', x̄1 = '+a+', '+kind+'1 = '+sd1+
+        '; n2 = '+n2+', x̄2 = '+b+', '+kind+'2 = '+sd2+'. ';
+      g.n1=n1;g.n2=n2;g.mean1=a;g.mean2=b;g.sd1=sd1;g.sd2=sd2;
+      steps.push(step('Find x̄1 − x̄2.',observed,'The comparison order is sample 1 minus sample 2.'));
+    } else {
+      detail='An i.i.d. sample of '+n1+' from a normal population gives x̄ = '+a+'. '+
+        (useT?'The sample SD is ':'The known population SD is ')+sd1+'. ';
+      g.n=n1;g.sampleMean=a;g[useT?'sampleSD':'populationSD']=sd1;
+    }
+    var stat=(observed-nullValue)/se, p=tailProbability(stat,side,df), test=useT?'t':'z';
+    steps.push(step('Find the standard error.',se,two?'Take √(SD1²/n1 + SD2²/n2).':'Divide the SD by √n.'));
+    if(useT)steps.push(step('Find the reference degrees of freedom.',df,mode==='welch'?
+      'Use (s1²/n1 + s2²/n2)² divided by the sum of (si²/ni)²/(ni−1). Keep the fractional result.':'Use n − 1.'));
+    steps.push(step('Find the '+test+' statistic.',stat,'Subtract the null value from the sample estimate and divide by the standard error.'));
+    steps=steps.concat(tailSteps(stat,side,df,p));
+    return item(detail+'Test H0: '+label+' = '+nullValue+' against H1: '+label+' '+altText(side)+' '+nullValue+
+      ' with a '+(mode==='welch'?'Welch ':paired?'paired ':'')+test+' test. Find the p-value.',
+      g,p,steps,[wrong(tailProbability(-stat,side==='two-sided'?'left':side,df),'wrong-alternative-tail','Use the tail specified by H1. A two-sided test doubles the symmetric tail.'),
+        wrong(tailProbability(stat,side,df==null?n1-1:null),'wrong-reference-distribution',useT?'Population SD is unknown. Use the t reference distribution.':'With a known population SD use the normal reference.'),
+        wrong(stat,'statistic-not-probability','The test statistic is a standardized distance. The p-value is an area.')],
+      graph(useT?'t':'normal',useT?{df:df}:{mu:0,sigma:1},region(side,stat),[mark(stat,'observed '+test)]));
+  }
+
+  function proportionTest(r, d, two) {
+    var p0 = r(25, 65)/100, n1 = r(85, 122+10*d), n2 = r(95,149+10*d), side = eventSide(r,d);
+    var p1 = p0 + (r(0,1)?1:-1)*r(4, 8+d)/100;
+    var x1 = Math.round(n1*p1), x2 = Math.round(n2*p0), ph1=x1/n1, ph2=x2/n2;
+    var pooled = two ? (x1+x2)/(n1+n2) : p0;
+    var observed = ph1-(two?ph2:p0), se=Math.sqrt(pooled*(1-pooled)*(1/n1+(two?1/n2:0))), stat=observed/se;
+    var p = tailProbability(stat,side,null), label=two?'p1 − p2':'p', nullValue=two?0:p0;
+    var g = two ? {n1:n1,n2:n2,x1:x1,x2:x2,tail:side} : {n:n1,successes:x1,p0:p0,tail:side};
+    var intro=two?'Independent samples have '+x1+' successes in '+n1+' trials and '+x2+' in '+n2+' trials. ':
+      'An i.i.d. sample has '+x1+' successes in '+n1+' trials. ';
+    var work=[step('Find the first sample proportion.',ph1,'Divide successes by that sample’s size.')];
+    if(two)work.push(step('Find the pooled proportion under equality.',pooled,'Divide the combined successes by the combined sample sizes.'));
+    work.push(step('Find the null standard error.',se,two?'Use √(p̂pool(1 − p̂pool)(1/n1 + 1/n2)).':'Use √(p0(1 − p0)/n).'),
+      step('Find the z statistic.',stat,'Divide the estimated difference from the null by its null standard error.'));
+    var unpooled = Math.sqrt(ph1*(1-ph1)/n1+(two?ph2*(1-ph2)/n2:0));
+    return item(intro+'Test H0: '+label+' = '+nullValue+' against H1: '+label+' '+altText(side)+' '+nullValue+' with a proportion z-test. Find the p-value.',
+      g,p,work.concat(tailSteps(stat,side,null,p)),
+      [wrong(tailProbability(observed/unpooled,side,null),'unpooled-null-se','Use the proportion specified by the null. Under equality, pool both samples for the test.'),
+        wrong(tailProbability(-stat,side==='two-sided'?'left':side,null),'wrong-alternative-tail','Use the alternative hypothesis to identify the tail.'),
+        wrong(stat,'statistic-not-probability','Use the z statistic to find a normal tail probability.')],
+      graph('normal',{mu:0,sigma:1},region(side,stat),[mark(stat,'observed z')]),['sampling-proportion']);
+  }
+
+  function pValueProblem(r,d) {
+    var df=d>2?r(6,25):null, side=eventSide(r,d), stat=(r(0,1)?1:-1)*r(7,32)/10;
+    var p=tailProbability(stat,side,df), kind=df==null?'z':'t';
+    return item('The test statistic is '+kind+' = '+display(stat)+(df==null?' under a standard normal null': ' with '+df+' degrees of freedom')+
+      '. The alternative is '+side+'. Find the p-value.',{statistic:stat,df:df,tail:side},p,tailSteps(stat,side,df,p),
+      [wrong(tailProbability(-stat,side==='two-sided'?'left':side,df),'wrong-alternative-tail','Use the tail in the alternative hypothesis.'),
+        wrong(stat,'statistic-not-probability','The statistic is a location on the horizontal axis. The p-value is an area.')],
+      graph(df==null?'normal':'t',df==null?{mu:0,sigma:1}:{df:df},region(side,stat),[mark(stat,'test statistic')]));
+  }
+
+  function typeErrors(r,d) {
+    var truth=!!r(0,1), reject=!!r(0,1), mu0=r(20,75), alpha=[0.01,0.05,0.1][r(0,2)];
+    var type=truth===reject?(truth?'type-i':'type-ii'):'none';
+    var label=choice(type,[['type-i','Type I error'],['type-ii','Type II error'],['none','Neither type of error']]);
+    var truthChoice=choice(truth?'true':'false',[['true','H0 is true'],['false','H0 is false']]);
+    var decisionChoice=choice(reject?'reject':'keep',[['reject','Reject H0'],['keep','Fail to reject H0']]);
+    var actual=truth?mu0:mu0+r(1,5+d);
+    return item('A test at α = '+display(alpha)+' evaluates H0: μ = '+mu0+' versus H1: μ > '+mu0+'. The population mean is actually '+
+      actual+' and the analyst '+(reject?'rejects':'fails to reject')+' H0. Identify the type of error, if any.',
+      {mu0:mu0,actualMean:actual,reject:reject,alpha:alpha},label,
+      [step('Is the null hypothesis true in this scenario?',truthChoice,'Compare the actual population mean with the null value.'),
+        step('What decision did the analyst make?',decisionChoice,'Read the stated action.'),
+        step('Classify the decision.',label,'Rejecting a true H0 is Type I. Failing to reject a false H0 is Type II.')],
+      [wrong('type-i','false-positive-vs-false-negative','A Type I error requires that H0 is true and rejected.'),
+        wrong('type-ii','false-negative-vs-false-positive','A Type II error requires that H0 is false and you fail to reject it.'),
+        wrong('none','decision-error','Compare the analyst’s action with the actual state of H0.')],
+      table(['Actual state','Reject H0','Fail to reject H0'],[['H0 true','Type I','Correct'],['H0 false','Correct','Type II']]));
+  }
+  function powerProblem(r,d) {
+    var mu0=r(30,75), sigma=r(6,16), n=r(25,50+5*d), side=eventSide(r,d), alpha=[0.01,0.05,0.1][r(0,2)];
+    var delta=(side==='left'?-1:1)*r(1,4+d), truth=mu0+delta, se=sigma/Math.sqrt(n), critical=normalInv(1-alpha/(side==='two-sided'?2:1));
+    var lo=mu0-critical*se, hi=mu0+critical*se;
+    var lower=normalCdf(lo,truth,se), upper=normalCdf((truth-hi)/se);
+    var power=side==='left'?lower:side==='right'?upper:lower+upper;
+    var wantBeta=d>=3&&!!r(0,1), answer=wantBeta?1-power:power;
+    var work=[step('Find the standard error of x̄.',se,'Divide the known population SD by √n.'),
+      step('Find the positive critical z magnitude.',critical,'Use 1−α for a one-sided test and 1−α/2 for a two-sided test.')];
+    if(side!=='right')work.push(step('Find the lower rejection cutoff.',lo,'Use μ0 − zcrit × SE.'));
+    if(side!=='left')work.push(step('Find the upper rejection cutoff.',hi,'Use μ0 + zcrit × SE.'));
+    work.push(step('Find the requested probability.',answer,'Under μ = '+truth+', the probability of landing in the rejection region is '+
+      display(power)+'. '+(wantBeta?'Subtract it from one to get Type II error probability.':'That rejection probability under the alternative is power.')));
+    return item('A z test of H0: μ = '+mu0+' against H1: μ '+altText(side)+' '+mu0+' uses n = '+n+', known σ = '+sigma+
+      ' and α = '+display(alpha)+'. If the actual mean is '+truth+', find '+(wantBeta?'the probability of Type II error.':'the power.'),
+      {nullMean:mu0,trueMean:truth,sigma:sigma,n:n,tail:side,alpha:alpha,requested:wantBeta?'beta':'power'},answer,work,
+      [wrong(1-answer,'beta-vs-power','Power is the rejection probability under the alternative. β is its complement.'),
+        wrong(alpha,'test-level-not-power','α describes rejection when the null is true. Use the specified actual mean.')],
+      graph('normal',{mu:truth,sigma:se},side==='two-sided'?[[null,lo],[hi,null]]:side==='left'?[[null,lo]]:[[hi,null]],
+        (side==='two-sided'?[mark(lo,'lower rejection cutoff'),mark(hi,'upper rejection cutoff')]:[mark(side==='left'?lo:hi,'rejection cutoff')])),['type-i-ii']);
+  }
+
+  function chiSquareProblem(r,d,independence) {
+    var observed, expected, df, g, statement, firstLabel;
+    if (independence) {
+      var counts=[[r(18,33),r(12,24),r(12,28)],[r(13,23),r(20,38),r(15,31)]];
+      if(d>=4)counts.push([r(15,31),r(15,33),r(16,36)]);
+      var rsum=counts.map(sum), col=counts[0].map(function(_, j){return sum(counts.map(function(row){return row[j];}));});
+      var total=sum(rsum);
+      observed=[];expected=[];
+      counts.forEach(function(row,i){row.forEach(function(v,j){observed.push(v);expected.push(rsum[i]*col[j]/total);});});
+      df=(counts.length-1)*(counts[0].length-1);
+      g={ counts:counts,method:'independence' };
+      statement='Independent survey responses give the following counts by group and by outcome A, B, C: '+
+        counts.map(function(row,i){return 'Group '+(i+1)+' ['+values(row)+']';}).join(', ')+'. ';
+      firstLabel='Find the expected count for group 1 and outcome A.';
+    } else {
+      var n=r(14,25+d)*10, probs=d>2?[0.1,0.2,0.3,0.4]:[0.2,0.3,0.5];
+      expected=probs.map(function(p){return n*p;});
+      observed=expected.map(function(v,i){return i<probs.length-1?Math.round(v)+r(-8,10):0;});
+      observed[observed.length-1]=n-sum(observed);
+      df=probs.length-1;
+      g={ counts:observed,probabilities:probs,method:'goodness-of-fit' };
+      statement='The observed category counts are ['+values(observed)+']. The prespecified category probabilities are ['+
+        values(probs)+'] with no fitted parameters. ';
+      firstLabel='Find the first category’s expected count.';
+    }
+    var statistic=sum(observed.map(function(v,i){return Math.pow(v-expected[i],2)/expected[i];}));
+    var p=gammaProbability(df/2,statistic/2,true), wantStatistic=d===1;
+    return item(statement+'Use Pearson’s chi-square '+(independence?'test of independence. ':'goodness-of-fit test. ')+
+      'Find the '+(wantStatistic?'test statistic.':'p-value.'),g,wantStatistic?statistic:p,
+      [step(firstLabel,expected[0],independence?'Multiply its row total by its column total and divide by the grand total.':'Multiply the sample size by the category probability.'),
+        step('Find the reference degrees of freedom.',df,independence?'Use (row count − 1)(column count − 1).':'Use the number of categories minus one.'),
+        step('Find the Pearson chi-square statistic.',statistic,'Sum (observed − expected)² / expected across all cells.')].concat(wantStatistic?[]:[
+        step('Find the right-tail area.',p,'Pearson’s test compares large chi-square statistics against the upper tail.')]),
+      wantStatistic?[wrong(sum(observed.map(function(v,i){return Math.pow(v-expected[i],2);})),
+        'chi-square-missing-expected-denominator','Divide each squared difference by the corresponding expected count.'),
+        wrong(p,'statistic-not-probability','Report the chi-square statistic before converting it to a tail probability.')]:
+        [wrong(1-p,'chi-square-left-tail','Larger discrepancies are evidence against the null, so use the right tail.'),
+          wrong(statistic,'statistic-not-probability','Convert the statistic to the upper-tail probability.')],
+      graph('chisq',{df:df},[[statistic,null]],[mark(statistic,'observed chi-square')]),[]);
+  }
+
+  function regressionProblem(r,d,mode) {
+    var lo=r(2,11), offset=r(12,45), rawSlope=(r(0,1)?1:-1)*r(2,6);
+    var xs=[lo,lo+2,lo+4,lo+7,lo+10], noise=d<=2?[2,-3,1,3,-3]:[4,-5,2,5,-6];
+    var ys=xs.map(function(x,i){return offset+rawSlope*(x-lo)+noise[i];});
+    var xm=mean(xs), ym=mean(ys), sxx=squares(xs,xm), syy=squares(ys,ym);
+    var sxy=sum(xs.map(function(x,i){return (x-xm)*(ys[i]-ym);}));
+    var slope=sxy/sxx, intercept=ym-slope*xm, corr=sxy/Math.sqrt(sxx*syy), rsq=corr*corr;
+    var points=xs.map(function(x,i){return [x,ys[i]];}), index=r(0,xs.length-1), xValue=mode==='prediction'?lo+r(3,9):xs[index];
+    var yhat=intercept+slope*xValue, residual=ys[index]-yhat, answer, problem, work, misses;
+    var g={ points:points,requested:mode };
+    var basic = [step('Find the mean of x.',xm,'Add the x values and divide by their count.'),
+      step('Find the mean of y.',ym,'Add the y values and divide by their count.'),
+      step('Find Sxy.',sxy,'Sum the product of each pair’s centered x and centered y.')];
+    var line = [step('Find the least-squares slope.',slope,'Divide Sxy by Sxx = '+display(sxx)+'.'),
+      step('Find the intercept.',intercept,'Use ȳ − b1x̄.')];
+    if (mode==='correlation') {
+      answer=corr;problem='Find Pearson’s sample correlation r.';
+      work=basic.concat([step('Find Pearson r.',corr,'Divide Sxy by √(Sxx Syy), using Sxx = '+display(sxx)+' and Syy = '+display(syy)+'.')]);
+      misses=[wrong(rsq,'r-vs-r-square','Correlation includes direction. Squaring gives r².'),wrong(-corr,'lost-direction','The sign is the sign of Sxy.')];
+    } else if (mode==='regression') {
+      var k=d===1?'slope':['slope','intercept','r-squared'][r(0,2)];
+      g.target=k;
+      answer=k==='slope'?slope:k==='intercept'?intercept:rsq;
+      problem='Find the least-squares '+(k==='r-squared'?'coefficient of determination r²':k)+'.';
+      work=k==='slope'?basic.concat(line.slice(0,1)):k==='intercept'?basic.concat(line):
+        basic.concat([step('Find r.',corr,'Divide Sxy by √(Sxx Syy).'),step('Find r².',rsq,'Square the correlation.')]);
+      misses=[wrong(k==='intercept'?slope:intercept,'intercept-vs-slope','The intercept is the fitted value at x=0. The slope measures the fitted change per unit of x.'),
+        wrong(k==='r-squared'?corr:rsq,'r-vs-r-square','For r², square r. For a line coefficient, use the slope or intercept formula.')];
+    } else if (mode==='residual') {
+      g.x=xValue;g.observedY=ys[index];answer=residual;problem='Find the residual at the observed pair ('+xValue+', '+ys[index]+').';
+      work=basic.concat(line,[step('Find the fitted value at the given x.',yhat,'Evaluate b0 + b1x.'),
+        step('Find the residual.',residual,'Subtract the fitted value from the observed value.')]);
+      misses=[wrong(-residual,'reversed-residual','Residual = observed − fitted.'),wrong(yhat,'fitted-instead-of-residual','A residual is an error measured relative to the fitted value.')];
+    } else {
+      g.x=xValue;answer=yhat;problem='Find the fitted prediction when x = '+xValue+'.';
+      work=basic.concat(line,[step('Find the fitted prediction.',yhat,'Substitute the supplied x into b0 + b1x.')]);
+      misses=[wrong(slope*xValue,'forgot-intercept','Include the fitted intercept.'),wrong(intercept+slope,'did-not-use-predictor','Multiply the slope by the supplied x.')];
+    }
+    return item('The observed pairs (x, y) are '+points.map(function(pair){return '('+pair.join(', ')+')';}).join(', ')+'. '+problem,
+      g,answer,work,misses,{type:'scatter',points:points,line:{slope:slope,intercept:intercept},residuals:mode==='residual'},[]);
+  }
+
+  function anova(r,d) {
+    var base = r(18,40), gap = r(2,6), spread=r(1,3);
+    var groups = [
+      [-3,-1,0,2].map(function(x){return base+x*spread;}),
+      [-4,-2,1,2,3].map(function(x){return base+gap+x*spread;}),
+      [-5,-1,1,3].map(function(x){return base+2*gap+x*spread;})
+    ];
+    if(d>=4) groups.push([-3,-1,0,1,4].map(function(x){return base+3*gap+x*spread;}));
+    var all=[].concat.apply([],groups), xg=mean(all), means=groups.map(mean), between=0, within=0;
+    groups.forEach(function(group,i){between+=group.length*Math.pow(means[i]-xg,2);within+=squares(group,means[i]);});
+    var d1=groups.length-1,d2=all.length-groups.length, mb=between/d1, mw=within/d2, statistic=mb/mw;
+    var p=fProbability(statistic,d1,d2,true), wantF=d<=2;
+    return item('Independent groups are approximately normal with a common population variance. Samples: '+
+      groups.map(function(g,i){return 'group '+(i+1)+' ['+values(g)+']';}).join(', ')+
+      '. In one-way ANOVA, calculate the '+(wantF?'F statistic.':'p-value for equal means.'),
+      {groups:groups,requested:wantF?'F':'p-value'},wantF?statistic:p,
+      [step('Find the mean across all observations.',xg,'Use every observation, which weights each group mean by its sample size.'),
+        step('Find the between-group sum of squares.',between,'Sum each ni times the squared deviation of its group mean from the grand mean.'),
+        step('Find the within-group sum of squares.',within,'Sum squared deviations from each group’s own sample mean.'),
+        step('Find the numerator degrees of freedom.',d1,'Subtract one from the group count.'),
+        step('Find the denominator degrees of freedom.',d2,'Subtract the group count from the total number of observations.'),
+        step('Find F.',statistic,'Divide the between-group mean square by the within-group mean square.')].concat(wantF?[]:[
+        step('Find the upper-tail F probability.',p,'Compare large between-to-within ratios in the right tail.')]),
+      wantF?[wrong(mw/mb,'anova-inverted-ratio','Put the between-group mean square in the numerator.'),
+        wrong(between/within,'anova-missing-df','Divide each sum of squares by its own degrees of freedom before taking the ratio.')]:
+        [wrong(1-p,'anova-left-tail','Large F values signal a difference in means.'),
+          wrong(statistic,'statistic-not-probability','Read an F-tail area from the F statistic.')],
+      graph('f',{d1:d1,d2:d2},[[statistic,null]],[mark(statistic,'observed F')]));
+  }
+
+  var skills = [];
+  var generators = Object.create(null);
+  function skill(id, name, unit, prereqs, description, generate) {
+    skills.push({id:id,name:name,unit:unit,prereqs:prereqs,examWeight:0,description:description});
+    generators[id]=generate;
+  }
+  skill('descriptive','Descriptive statistics','Descriptive statistics',[],'Calculate center and sample spread.',descriptive);
+  skill('z-score','Standard scores','Descriptive statistics',['descriptive'],'Express distances from a mean in standard deviation units.',zScore);
+  skill('probability-rules','Probability rules','Probability',[],'Count complements, intersections and inclusive unions.',function(r,d){return probabilityProblem(r,d,'rules');});
+  skill('conditional-probability','Conditional probability','Probability',['probability-rules'],'Restrict the sample space to the conditioning event.',function(r,d){return probabilityProblem(r,d,'conditional');});
+  skill('bayes','Bayes’ rule','Probability',['conditional-probability'],'Combine base rates and conditional probabilities to reverse conditioning.',function(r,d){return probabilityProblem(r,d,'bayes');});
+  skill('normal-probability','Normal probabilities','Distributions',['z-score'],'Find areas below, above and between normal observations.',function(r,d){return normalProblem(r,d,false);});
+  skill('normal-quantile','Normal quantiles','Distributions',['normal-probability'],'Convert a left-tail percentile into original units.',function(r,d){return normalProblem(r,d,true);});
+  skill('binomial-pmf','Binomial probability mass','Distributions',['probability-rules'],'Compute the probability of exactly k successes.',function(r,d){return binomial(r,d,'pmf');});
+  skill('binomial-cdf','Cumulative binomial probabilities','Distributions',['binomial-pmf'],'Compute included tails and use complements correctly.',function(r,d){return binomial(r,d,'cdf');});
+  skill('binomial-normal','Normal approximation to binomial','Distributions',['normal-probability','binomial-cdf'],'Apply the half-count continuity correction.',function(r,d){return binomial(r,d,'approx');});
+  skill('sampling-mean','Sampling distribution of the mean','Sampling',['normal-probability'],'Calculate the sampling mean and standard error of an average.',function(r,d){return sampling(r,d,'mean');});
+  skill('sampling-proportion','Sampling distribution of a proportion','Sampling',['binomial-cdf','normal-probability'],'Use the binomial proportion’s sampling spread.',function(r,d){return sampling(r,d,'proportion');});
+  skill('clt','Central limit theorem','Sampling',['sampling-mean'],'Connect large independent samples to an approximately normal sample mean.',function(r,d){return sampling(r,d,'clt');});
+  skill('ci-mean-z','Confidence interval for a mean with known SD','Estimation',['sampling-mean','normal-quantile'],'Construct a two-sided z interval with the known population SD.',function(r,d){return confidenceInterval(r,d,'z');});
+  skill('ci-mean-t','Confidence interval for a mean with unknown SD','Estimation',['ci-mean-z'],'Use the sample SD, t critical value and n − 1 degrees of freedom.',function(r,d){return confidenceInterval(r,d,'t');});
+  skill('ci-proportion','Confidence interval for a proportion','Estimation',['sampling-proportion','normal-quantile'],'Find both bounds of a large-sample Wald interval.',function(r,d){return confidenceInterval(r,d,'prop');});
+  skill('p-value','p-values and alternative tails','Testing',['normal-probability'],'Match the p-value calculation to the alternative and reference distribution.',pValueProblem);
+  skill('test-mean-z','One-sample mean z test','Testing',['sampling-mean','p-value'],'Test a population mean when its SD is known.',function(r,d){return meanTest(r,d,'z');});
+  skill('test-mean-t','One-sample mean t test','Testing',['ci-mean-t','p-value'],'Test a population mean with the SD estimated from the sample.',function(r,d){return meanTest(r,d,'t');});
+  skill('test-two-mean-z','Independent two-sample mean z test','Testing',['test-mean-z'],'Compare two means with known population SDs.',function(r,d){return meanTest(r,d,'two-z');});
+  skill('test-two-mean-t','Welch two-sample t test','Testing',['test-mean-t'],'Compare independent means using unpooled standard errors and Welch degrees of freedom.',function(r,d){return meanTest(r,d,'welch');});
+  skill('test-one-proportion','One-sample proportion z test','Testing',['sampling-proportion','p-value'],'Use the null proportion in the one-sample standard error.',function(r,d){return proportionTest(r,d,false);});
+  skill('test-two-proportion','Two-sample proportion z test','Testing',['test-one-proportion'],'Pool the observed proportions under equality.',function(r,d){return proportionTest(r,d,true);});
+  skill('test-paired-t','Paired t test','Testing',['test-mean-t'],'Analyze within-pair differences as a one-sample t test.',function(r,d){return meanTest(r,d,'paired');});
+  skill('type-i-ii','Type I and Type II errors','Testing',['p-value'],'Distinguish false positives from false negatives.',typeErrors);
+  skill('power','Power and Type II error probability','Testing',['test-mean-z','type-i-ii'],'Find a rejection region and evaluate it under an actual alternative.',powerProblem);
+  skill('chi-square-gof','Chi-square goodness of fit','Categorical inference',['probability-rules','p-value'],'Compare observed counts with a prespecified distribution.',function(r,d){return chiSquareProblem(r,d,false);});
+  skill('chi-square-independence','Chi-square test of independence','Categorical inference',['chi-square-gof','conditional-probability'],'Compute expected counts and degrees of freedom for a contingency table.',function(r,d){return chiSquareProblem(r,d,true);});
+  skill('correlation','Pearson correlation','Regression',['descriptive'],'Measure the direction and strength of a sample linear association.',function(r,d){return regressionProblem(r,d,'correlation');});
+  skill('regression','Least-squares coefficients and r²','Regression',['correlation'],'Find the slope, intercept and explained fraction of variation.',function(r,d){return regressionProblem(r,d,'regression');});
+  skill('residual','Regression residuals','Regression',['regression'],'Compute observed minus fitted response.',function(r,d){return regressionProblem(r,d,'residual');});
+  skill('prediction','Regression prediction','Regression',['regression'],'Evaluate a fitted regression line at an input value.',function(r,d){return regressionProblem(r,d,'prediction');});
+  skill('one-way-anova','One-way ANOVA','ANOVA',['descriptive','p-value'],'Compare between-group and within-group variation with an F statistic.',anova);
+  // Course-specific exam weights can override these equal planning defaults.
+  skills.forEach(function (s) { s.examWeight = 1 / skills.length; });
+
+  function generate(skillId, seed, difficulty) {
+    if (typeof skillId !== 'string' || !Object.prototype.hasOwnProperty.call(generators, skillId)) throw new RangeError('Unknown statistics skill');
+    if (!integer(seed) || Math.abs(seed) > 9007199254740991) throw new RangeError('Seed must be a safe integer');
+    if (!integer(difficulty) || difficulty < 1 || difficulty > 5) throw new RangeError('Difficulty must be an integer from 1 to 5');
+    var question = generators[skillId](randomFor(seed,skillId,difficulty),difficulty);
+    question.id=skillId+':'+seed+':'+difficulty;
+    question.skillIds=[skillId].concat(question.relatedSkills);
+    delete question.relatedSkills;
+    question.source='generator';
+    question.seed=seed;
+    question.difficulty=difficulty;
+    return question;
+  }
+  api.skills=skills;
+  api.generate=generate;
+  api.check=check;
+
+  return api;
+}());
+
+</script>
+
+<style>
+  /* Tutor graph components (claude1 2026-12-07): every GRAPH type of the tutor contract as plain SVG + the interactive Graph Lab */
+  .tv-fig { margin: 0; }
+  .tv-svg { width: 100%; height: auto; display: block; background: var(--card2); border: 1px solid var(--line); border-radius: 12px; }
+  .tv-svg .ax { stroke: rgba(255, 255, 255, .22); stroke-width: 1; }
+  .tv-svg .tk { fill: var(--muted); font: 10px var(--mono); }
+  .tv-svg .curve { fill: none; stroke: var(--blue); stroke-width: 2; }
+  .tv-svg .curve2 { fill: none; stroke: var(--amber); stroke-width: 1.6; stroke-dasharray: 5 4; }
+  .tv-svg .tv-shade { fill: color-mix(in srgb, var(--blue) 38%, transparent); stroke: none; }
+  .tv-svg .bar { fill: color-mix(in srgb, var(--blue) 30%, transparent); stroke: color-mix(in srgb, var(--blue) 70%, transparent); stroke-width: 1; }
+  .tv-svg .bar.on { fill: color-mix(in srgb, var(--blue) 75%, transparent); }
+  .tv-svg .mk { stroke: var(--amber); stroke-width: 1.4; stroke-dasharray: 4 3; }
+  .tv-svg .mkt { fill: var(--amber); font: 600 10px var(--mono); }
+  .tv-svg .dot { fill: var(--blue); }
+  .tv-svg .bad { stroke: var(--red); fill: var(--red); }
+  .tv-svg .ok { stroke: var(--green); fill: var(--green); }
+  .tv-svg .res { stroke: var(--red); stroke-width: 1; opacity: .7; }
+  .tv-svg .line { stroke: var(--amber); stroke-width: 2; }
+  .tv-cap { font-size: 13px; color: var(--muted); margin-top: 6px; }
+  .tv-cap b { color: var(--text); font-family: var(--mono); }
+  .tvl { display: grid; grid-template-columns: minmax(220px, 300px) minmax(0, 1fr); gap: 14px; align-items: start; }
+  @media (max-width: 820px) { .tvl { grid-template-columns: 1fr; } }
+  .tvl .os-form label { grid-template-columns: 1fr; }
+  .tvl input[type=range] { padding: 0; }
+  .tvl-num { font: 600 13px var(--mono); color: var(--text); }
+  .tvl-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; }
+  .tvl-tabs button { font: 600 12px inherit; padding: 6px 10px; border-radius: 9px; border: 1px solid var(--line); background: none; color: var(--muted); cursor: pointer; }
+  .tvl-tabs button.on { color: var(--text); background: var(--card2); }
+  .tv-ztab { font: 11px var(--mono); border-collapse: collapse; }
+  .tv-ztab td, .tv-ztab th { padding: 2px 5px; text-align: right; border-bottom: 1px solid var(--line); }
+  .tv-ztab th { color: var(--muted); }
+  .tv-ztab td.hit { background: color-mix(in srgb, var(--blue) 35%, transparent); color: var(--text); }
+</style>
+<script>
+  // ======================= Tutor graph components =======================
+  // <tv-core>
+  // Pure part (no DOM): distribution math (codex2's TS library is used when it is on the page, these otherwise), seeded simulations
+  // and SVG renderers for every GRAPH type in the tutor contract. test/test-tutor-viz.js runs this block under Node.
+  (function () {
+    // ---------- special functions ----------
+    var LG = [0.99999999999980993, 676.5203681218851, -1259.1392167224028, 771.32342877765313, -176.61502916214059, 12.507343278686905,
+      -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7];
+    function lgamma(x) { // Lanczos (g = 7)
+      if (x < 0.5) return Math.log(Math.PI / Math.abs(Math.sin(Math.PI * x))) - lgamma(1 - x);
+      x -= 1;
+      var a = LG[0], t = x + 7.5;
+      for (var i = 1; i < 9; i++) a += LG[i] / (x + i);
+      return 0.5 * Math.log(2 * Math.PI) + (x + 0.5) * Math.log(t) - t + Math.log(a);
+    }
+    function erfc(x) { // Numerical Recipes erfcc, relative error < 1.2e-7
+      var z = Math.abs(x), t = 1 / (1 + 0.5 * z);
+      var r = t * Math.exp(-z * z - 1.26551223 + t * (1.00002368 + t * (0.37409196 + t * (0.09678418 + t * (-0.18628806 + t * (0.27886807 +
+        t * (-1.13520398 + t * (1.48851587 + t * (-0.82215223 + t * 0.17087277)))))))));
+      return x >= 0 ? r : 2 - r;
+    }
+    function betacf(a, b, x) { // continued fraction for the incomplete beta (Numerical Recipes)
+      var qab = a + b, qap = a + 1, qam = a - 1, c = 1, d = 1 - qab * x / qap, TINY = 1e-300;
+      if (Math.abs(d) < TINY) d = TINY;
+      d = 1 / d;
+      var h = d;
+      for (var m = 1; m <= 400; m++) {
+        var m2 = 2 * m, aa = m * (b - m) * x / ((qam + m2) * (a + m2));
+        d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY; c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY; d = 1 / d; h *= d * c;
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2));
+        d = 1 + aa * d; if (Math.abs(d) < TINY) d = TINY; c = 1 + aa / c; if (Math.abs(c) < TINY) c = TINY; d = 1 / d;
+        var del = d * c; h *= del;
+        if (Math.abs(del - 1) < 3e-15) break;
+      }
+      return h;
+    }
+    function ibeta(a, b, x) { // regularized incomplete beta I_x(a, b)
+      if (x <= 0) return 0;
+      if (x >= 1) return 1;
+      var bt = Math.exp(lgamma(a + b) - lgamma(a) - lgamma(b) + a * Math.log(x) + b * Math.log(1 - x));
+      return x < (a + 1) / (a + b + 2) ? bt * betacf(a, b, x) / a : 1 - bt * betacf(b, a, 1 - x) / b;
+    }
+    function gammaP(a, x) { // regularized lower incomplete gamma
+      if (x <= 0) return 0;
+      var gln = lgamma(a);
+      if (x < a + 1) {
+        var ap = a, sum = 1 / a, del = sum;
+        for (var n = 0; n < 500; n++) { ap += 1; del *= x / ap; sum += del; if (Math.abs(del) < Math.abs(sum) * 1e-15) break; }
+        return sum * Math.exp(-x + a * Math.log(x) - gln);
+      }
+      var b = x + 1 - a, c = 1e300, d = 1 / b, h = d;
+      for (var i = 1; i < 500; i++) {
+        var an = -i * (i - a); b += 2;
+        d = an * d + b; if (Math.abs(d) < 1e-300) d = 1e-300; c = b + an / c; if (Math.abs(c) < 1e-300) c = 1e-300;
+        d = 1 / d; var dl = d * c; h *= dl;
+        if (Math.abs(dl - 1) < 1e-15) break;
+      }
+      return 1 - Math.exp(-x + a * Math.log(x) - gln) * h;
+    }
+    // monotone inverse by bracketing + bisection (exact to ~1e-12 in x for these CDFs)
+    function invert(cdf, p, lo, hi, floor) {
+      if (!(p > 0 && p < 1)) return p <= 0 ? (floor == null ? -Infinity : floor) : Infinity;
+      for (var k = 0; k < 200 && cdf(lo) > p; k++) lo = floor != null ? lo / 2 : lo * 2 - 1;
+      for (k = 0; k < 200 && cdf(hi) < p; k++) hi = hi * 2 + 1;
+      for (k = 0; k < 200; k++) { var mid = (lo + hi) / 2; if (cdf(mid) < p) lo = mid; else hi = mid; if (hi - lo < 1e-12 * Math.max(1, Math.abs(mid))) break; }
+      return (lo + hi) / 2;
+    }
+    var own = {
+      normalPdf: function (x, mu, sd) { mu = mu || 0; sd = sd == null ? 1 : sd; var z = (x - mu) / sd; return Math.exp(-z * z / 2) / (sd * Math.sqrt(2 * Math.PI)); },
+      normalCdf: function (x, mu, sd) { mu = mu || 0; sd = sd == null ? 1 : sd; return 0.5 * erfc(-((x - mu) / sd) / Math.SQRT2); },
+      normalInv: function (p, mu, sd) { mu = mu || 0; sd = sd == null ? 1 : sd; return mu + sd * invert(function (z) { return own.normalCdf(z); }, p, -1, 1); },
+      tPdf: function (x, df) { return Math.exp(lgamma((df + 1) / 2) - lgamma(df / 2)) / Math.sqrt(df * Math.PI) * Math.pow(1 + x * x / df, -(df + 1) / 2); },
+      tCdf: function (t, df) { var p = 0.5 * ibeta(df / 2, 0.5, df / (df + t * t)); return t > 0 ? 1 - p : p; },
+      tInv: function (p, df) { return invert(function (t) { return own.tCdf(t, df); }, p, -1, 1); },
+      chisqPdf: function (x, k) { return x <= 0 ? 0 : Math.exp((k / 2 - 1) * Math.log(x) - x / 2 - (k / 2) * Math.LN2 - lgamma(k / 2)); },
+      chisqCdf: function (x, k) { return x <= 0 ? 0 : gammaP(k / 2, x / 2); },
+      chisqInv: function (p, k) { return invert(function (x) { return own.chisqCdf(x, k); }, p, Math.max(1e-9, k / 4), Math.max(1, k), 0); },
+      fPdf: function (x, d1, d2) {
+        if (x <= 0) return 0;
+        return Math.exp(0.5 * (d1 * Math.log(d1 * x) + d2 * Math.log(d2) - (d1 + d2) * Math.log(d1 * x + d2)) - Math.log(x) - (lgamma(d1 / 2) + lgamma(d2 / 2) - lgamma((d1 + d2) / 2)));
+      },
+      fCdf: function (x, d1, d2) { return x <= 0 ? 0 : ibeta(d1 / 2, d2 / 2, d1 * x / (d1 * x + d2)); },
+      fInv: function (p, d1, d2) { return invert(function (x) { return own.fCdf(x, d1, d2); }, p, 0.5, 2, 0); },
+      binomialPmf: function (k, n, p) {
+        if (k < 0 || k > n || k !== Math.floor(k)) return 0;
+        if (p <= 0) return k === 0 ? 1 : 0;
+        if (p >= 1) return k === n ? 1 : 0;
+        return Math.exp(lgamma(n + 1) - lgamma(k + 1) - lgamma(n - k + 1) + k * Math.log(p) + (n - k) * Math.log(1 - p));
+      },
+      binomialCdf: function (k, n, p) {
+        k = Math.floor(k);
+        if (k < 0) return 0;
+        if (k >= n) return 1;
+        var s = 0;
+        for (var i = 0; i <= k; i++) s += own.binomialPmf(i, n, p);
+        return Math.min(1, s);
+      }
+    };
+    var TV = window.TV = {};
+    // prefer codex2's TS library when it is on the page (same signatures), else the routines above
+    Object.keys(own).forEach(function (name) {
+      TV[name] = function () {
+        var ts = window.TS, f = ts && typeof ts[name] === 'function' ? ts[name] : own[name];
+        return f.apply(null, arguments);
+      };
+    });
+    TV.own = own;
+
+    // ---------- seeded simulation (same seed -> same picture) ----------
+    TV.rng = function (seed) { // mulberry32
+      var a = (seed >>> 0) || 1;
+      return function () { a = (a + 0x6D2B79F5) >>> 0; var t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+    };
+    function randn(r) { var u = 0, v = 0; while (u === 0) u = r(); v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+    function num(v, d) { return typeof v === 'number' && isFinite(v) ? v : d; }
+    // parent distributions for sampling pictures: {dist, params, data}
+    function parentDraw(parent, r) {
+      var p = parent.params || {}, d = parent.dist;
+      if (d === 'normal') { var sd = num(p.sigma != null ? p.sigma : p.sd, 1); return function () { return num(p.mu, 0) + sd * randn(r); }; }
+      if (d === 'uniform') { var a = num(p.a, 0), b = num(p.b, 1); return function () { return a + (b - a) * r(); }; }
+      if (d === 'exponential') { var m = num(p.mean, 1); return function () { return -m * Math.log(1 - r()); }; }
+      if (d === 'bernoulli' || d === 'binomial') { var q = num(p.p, 0.5); return function () { return r() < q ? 1 : 0; }; }
+      if (d === 'data' && parent.data && parent.data.length) { var xs = parent.data; return function () { return xs[Math.floor(r() * xs.length)]; }; }
+      return null;
+    }
+    function parentTheory(parent, n) {
+      var p = parent.params || {}, d = parent.dist, mu, sd;
+      if (d === 'normal') { mu = num(p.mu, 0); sd = num(p.sigma != null ? p.sigma : p.sd, 1); }
+      else if (d === 'uniform') { var a = num(p.a, 0), b = num(p.b, 1); mu = (a + b) / 2; sd = (b - a) / Math.sqrt(12); }
+      else if (d === 'exponential') { mu = num(p.mean, 1); sd = mu; }
+      else if (d === 'bernoulli' || d === 'binomial') { mu = num(p.p, 0.5); sd = Math.sqrt(mu * (1 - mu)); }
+      else return null;
+      return { mean: mu, se: sd / Math.sqrt(n) };
+    }
+    function meanSd(xs) {
+      var m = 0, s = 0;
+      xs.forEach(function (x) { m += x; }); m /= xs.length || 1;
+      xs.forEach(function (x) { s += (x - m) * (x - m); });
+      return { mean: m, sd: Math.sqrt(s / Math.max(1, xs.length - 1)) };
+    }
+    TV.meanSd = meanSd;
+    // sampling distribution of the mean / proportion: {parent, n, statistic, reps, seed}
+    TV.simulate = function (o) {
+      var r = TV.rng(o.seed || 1), draw = parentDraw(o.parent || {}, r), n = Math.max(1, Math.floor(o.n || 1)), reps = Math.min(20000, Math.max(10, o.reps || 1000));
+      if (!draw) throw new Error('Unknown parent distribution');
+      var vals = [];
+      for (var i = 0; i < reps; i++) { var s = 0; for (var j = 0; j < n; j++) s += draw(); vals.push(s / n); }
+      var ms = meanSd(vals);
+      return { values: vals, mean: ms.mean, sd: ms.sd, theory: parentTheory(o.parent, n), n: n, reps: reps };
+    };
+    // confidence-interval coverage: draw `reps` samples from Normal(mu, sigma), build z or t intervals, count those covering mu
+    TV.ciCoverage = function (o) {
+      var r = TV.rng(o.seed || 1), n = Math.max(2, Math.floor(o.n || 10)), reps = Math.min(5000, Math.max(1, o.reps || 100)), lvl = o.level || 0.95;
+      var crit = o.method === 't' ? TV.tInv(1 - (1 - lvl) / 2, n - 1) : TV.normalInv(1 - (1 - lvl) / 2), out = [], hit = 0;
+      for (var i = 0; i < reps; i++) {
+        var xs = [];
+        for (var j = 0; j < n; j++) xs.push(o.mu + o.sigma * randn(r));
+        var ms = meanSd(xs), se = (o.method === 't' ? ms.sd : o.sigma) / Math.sqrt(n), lo = ms.mean - crit * se, hi = ms.mean + crit * se, c = lo <= o.mu && o.mu <= hi;
+        if (c) hit++;
+        out.push({ est: ms.mean, lo: lo, hi: hi, covers: c });
+      }
+      return { intervals: out, rate: hit / reps, crit: crit };
+    };
+    // power of a one-sample z test; tails 2 = two-sided, 1 = upper, -1 = lower
+    TV.power = function (o) {
+      var se = o.sigma / Math.sqrt(o.n), d = (o.mu - o.mu0) / se, a = o.alpha;
+      if (o.tails === 1) return 1 - TV.normalCdf(TV.normalInv(1 - a) - d);
+      if (o.tails === -1) return TV.normalCdf(-TV.normalInv(1 - a) - d);
+      var zc = TV.normalInv(1 - a / 2);
+      return 1 - TV.normalCdf(zc - d) + TV.normalCdf(-zc - d);
+    };
+    TV.regression = function (pts) {
+      var n = pts.length, mx = 0, my = 0, sxx = 0, syy = 0, sxy = 0;
+      pts.forEach(function (p) { mx += p[0]; my += p[1]; }); mx /= n; my /= n;
+      pts.forEach(function (p) { sxx += (p[0] - mx) * (p[0] - mx); syy += (p[1] - my) * (p[1] - my); sxy += (p[0] - mx) * (p[1] - my); });
+      var slope = sxx ? sxy / sxx : 0, intercept = my - slope * mx, r = sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0;
+      return { slope: slope, intercept: intercept, r: r, r2: r * r, n: n,
+        residuals: pts.map(function (p) { var f = intercept + slope * p[0]; return { x: p[0], y: p[1], fit: f, res: p[1] - f }; }) };
+    };
+    // five-number summary, median-of-halves quartiles (the TI-83/STA301 convention), 1.5 IQR outliers
+    TV.fiveNum = function (data) {
+      var s = data.slice().sort(function (a, b) { return a - b; }), n = s.length;
+      var med = function (a) { var m = a.length; return m % 2 ? a[(m - 1) / 2] : (a[m / 2 - 1] + a[m / 2]) / 2; };
+      var lower = s.slice(0, Math.floor(n / 2)), upper = s.slice(Math.ceil(n / 2));
+      var q1 = n > 1 ? med(lower) : s[0], q3 = n > 1 ? med(upper) : s[0], iqr = q3 - q1, lf = q1 - 1.5 * iqr, uf = q3 + 1.5 * iqr;
+      var inside = s.filter(function (x) { return x >= lf && x <= uf; });
+      return { min: s[0], q1: q1, median: med(s), q3: q3, max: s[n - 1], iqr: iqr, lowWhisker: inside[0], highWhisker: inside[inside.length - 1],
+        outliers: s.filter(function (x) { return x < lf || x > uf; }) };
+    };
+
+    // ---------- SVG helpers ----------
+    var W = 560, H = 250, ML = 46, MR = 16, MT = 18, MB = 36, HIDE = false; // HIDE: render for a question not answered yet
+    function f4(v) { return (Math.round(v * 10000) / 10000).toFixed(4); }
+    function fmt(v) {
+      if (!isFinite(v)) return v > 0 ? '∞' : '−∞';
+      var a = Math.abs(v);
+      return a !== 0 && (a < 0.001 || a >= 1e6) ? v.toExponential(2) : String(Math.round(v * 1000) / 1000);
+    }
+    TV.fmt = fmt; TV.f4 = f4;
+    function ticks(lo, hi, n) {
+      var span = hi - lo || 1, step = Math.pow(10, Math.floor(Math.log10(span / n))), err = span / n / step;
+      step *= err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1;
+      var out = [];
+      for (var v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(Math.abs(v) < step * 1e-9 ? 0 : v);
+      return out;
+    }
+    function scale(d0, d1, r0, r1) { return function (v) { return r0 + (v - d0) / ((d1 - d0) || 1) * (r1 - r0); }; }
+    function n2(v) { return (Math.round(v * 10) / 10).toFixed(1); }
+    function xAxis(X, lo, hi, y) {
+      return '<line class="ax" x1="' + ML + '" y1="' + y + '" x2="' + (W - MR) + '" y2="' + y + '"/>' + ticks(lo, hi, 7).map(function (t) {
+        return '<line class="ax" x1="' + n2(X(t)) + '" y1="' + y + '" x2="' + n2(X(t)) + '" y2="' + (y + 4) + '"/><text class="tk" x="' + n2(X(t)) + '" y="' + (y + 15) + '" text-anchor="middle">' + esc(fmt(t)) + '</text>';
+      }).join('');
+    }
+    function yAxis(Y, lo, hi) {
+      return '<line class="ax" x1="' + ML + '" y1="' + MT + '" x2="' + ML + '" y2="' + (H - MB) + '"/>' + ticks(lo, hi, 4).map(function (t) {
+        return '<text class="tk" x="' + (ML - 5) + '" y="' + n2(Y(t) + 3) + '" text-anchor="end">' + esc(fmt(t)) + '</text>';
+      }).join('');
+    }
+    function marks(X, list, lo, hi) {
+      return (list || []).filter(function (m) { return m && isFinite(m.x) && m.x >= lo && m.x <= hi; }).map(function (m, i) {
+        return '<line class="mk" x1="' + n2(X(m.x)) + '" y1="' + MT + '" x2="' + n2(X(m.x)) + '" y2="' + (H - MB) + '"/><text class="mkt" x="' + n2(X(m.x) + 4) + '" y="' + (MT + 10 + (i % 3) * 12) + '">' +
+          esc(String(m.label == null ? fmt(m.x) : m.label).slice(0, 30)) + '</text>';
+      }).join('');
+    }
+    function frame(label, inner, caption) {
+      return '<figure class="tv-fig"><svg class="tv-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(label) + '">' + inner + '</svg>' +
+        (caption ? '<figcaption class="tv-cap">' + caption + '</figcaption>' : '') + '</figure>';
+    }
+    function fail(why) { return '<div class="os-err">Cannot draw this graph: ' + esc(why) + '</div>'; }
+    function finiteList(a) { return (Array.isArray(a) ? a : []).filter(function (x) { return typeof x === 'number' && isFinite(x); }); }
+
+    // ---------- continuous distributions with shaded probabilities ----------
+    function dist(g) {
+      var p = g.params || {}, t = g.type, pdf, cdf, lo, hi, name;
+      if (t === 'normal') {
+        var mu = num(p.mu, 0), sd = num(p.sigma != null ? p.sigma : p.sd, 1);
+        if (!(sd > 0)) return { err: 'σ must be positive' };
+        pdf = function (x) { return own.normalPdf(x, mu, sd); }; cdf = function (x) { return TV.normalCdf(x, mu, sd); };
+        lo = mu - 4 * sd; hi = mu + 4 * sd; name = 'Normal(μ = ' + fmt(mu) + ', σ = ' + fmt(sd) + ')';
+      } else if (t === 't') {
+        var df = num(p.df, NaN);
+        if (!(df > 0)) return { err: 'degrees of freedom must be positive' };
+        pdf = function (x) { return own.tPdf(x, df); }; cdf = function (x) { return TV.tCdf(x, df); };
+        hi = Math.min(12, Math.max(4, own.tInv(0.99, df))); lo = -hi; name = 't distribution, df = ' + fmt(df);
+      } else if (t === 'chisq') {
+        var k = num(p.df, NaN);
+        if (!(k > 0)) return { err: 'degrees of freedom must be positive' };
+        pdf = function (x) { return own.chisqPdf(x, k); }; cdf = function (x) { return TV.chisqCdf(x, k); };
+        lo = 0; hi = own.chisqInv(0.998, k); name = 'Chi-square distribution, df = ' + fmt(k);
+      } else if (t === 'f') {
+        var d1 = num(p.df1 != null ? p.df1 : p.d1, NaN), d2 = num(p.df2 != null ? p.df2 : p.d2, NaN);
+        if (!(d1 > 0 && d2 > 0)) return { err: 'both degrees of freedom must be positive' };
+        pdf = function (x) { return own.fPdf(x, d1, d2); }; cdf = function (x) { return TV.fCdf(x, d1, d2); };
+        lo = 0; hi = Math.min(15, own.fInv(0.995, d1, d2)); name = 'F distribution, df = (' + fmt(d1) + ', ' + fmt(d2) + ')';
+      } else return null;
+      return { pdf: pdf, cdf: cdf, lo: lo, hi: hi, name: name };
+    }
+    function continuous(g) {
+      var D = dist(g);
+      if (D.err) return fail(D.err);
+      var lo = D.lo, hi = D.hi, span = hi - lo;
+      // widen to show finite shade bounds and marks (within reason)
+      (g.shade || []).concat((g.marks || []).map(function (m) { return [m && m.x, null]; })).forEach(function (s) {
+        (s || []).forEach(function (v) { if (typeof v === 'number' && isFinite(v)) { if (v < lo && v > D.lo - span) lo = v - span * 0.05; if (v > hi && v < D.hi + span) hi = v + span * 0.05; } });
+      });
+      if (g.type === 'chisq' || g.type === 'f') lo = Math.max(0, lo);
+      var N = 240, xs = [], ys = [];
+      for (var i = 0; i <= N; i++) { var x = lo + (hi - lo) * i / N; if (x <= 0 && (g.type === 'chisq' || g.type === 'f')) x = (hi - lo) * 1e-4; xs.push(x); ys.push(D.pdf(x)); }
+      // y range: ignore the spike of chi-square/F near 0 for small df
+      var ymax = 0;
+      ys.forEach(function (y, j) { if (isFinite(y) && (xs[j] - lo) > (hi - lo) * 0.02) ymax = Math.max(ymax, y); });
+      if (!(ymax > 0)) ymax = Math.max.apply(null, ys.filter(isFinite)) || 1;
+      ymax *= 1.08;
+      var X = scale(lo, hi, ML, W - MR), Y = scale(0, ymax, H - MB, MT), clipY = function (y) { return Y(Math.min(isFinite(y) ? y : ymax, ymax)); };
+      var curve = 'M' + xs.map(function (x, j) { return n2(X(x)) + ',' + n2(clipY(ys[j])); }).join('L');
+      var total = 0, parts = [], shapes = '';
+      (g.shade || []).forEach(function (s) {
+        if (!Array.isArray(s)) return;
+        var a = typeof s[0] === 'number' && isFinite(s[0]) ? s[0] : -Infinity, b = typeof s[1] === 'number' && isFinite(s[1]) ? s[1] : Infinity;
+        if (b < a) { var tmp = a; a = b; b = tmp; }
+        var area = (b === Infinity ? 1 : D.cdf(b)) - (a === -Infinity ? 0 : D.cdf(a));
+        total += area; parts.push(fmt(a) + ' to ' + fmt(b) + ': ' + f4(area));
+        var x0 = Math.max(lo, a), x1 = Math.min(hi, b);
+        if (x1 <= x0) return;
+        var pts = [[x0, 0]];
+        for (var k = 0; k <= 80; k++) { var xx = x0 + (x1 - x0) * k / 80; pts.push([xx, D.pdf(xx <= 0 && g.type !== 'normal' && g.type !== 't' ? 1e-9 : xx)]); }
+        pts.push([x1, 0]);
+        shapes += '<path class="tv-shade" d="M' + pts.map(function (q) { return n2(X(q[0])) + ',' + n2(clipY(q[1])); }).join('L') + 'Z"/>';
+      });
+      var cap = esc(D.name) + (g.shade && g.shade.length && !HIDE ? ' · shaded area = <b>' + f4(total) + '</b>' + (parts.length > 1 ? ' (' + esc(parts.join('; ')) + ')' : '') : '');
+      return frame(D.name + (g.shade && g.shade.length && !HIDE ? ', shaded area ' + f4(total) : ''),
+        shapes + '<path class="curve" d="' + curve + '"/>' + (g.overlay ? overlay(g.overlay, X, Y, clipY, lo, hi) : '') + xAxis(X, lo, hi, H - MB) + marks(X, g.marks, lo, hi), cap);
+    }
+    // a second curve on the same axes (e.g. the standard normal behind a t curve)
+    function overlay(o, X, Y, clipY, lo, hi) {
+      var D = dist(o);
+      if (!D || D.err) return '';
+      var d = '';
+      for (var i = 0; i <= 200; i++) { var x = lo + (hi - lo) * i / 200; d += (i ? 'L' : 'M') + n2(X(x)) + ',' + n2(clipY(D.pdf(x))); }
+      return '<path class="curve2" d="' + d + '"/>';
+    }
+
+    // ---------- discrete: binomial ----------
+    function binomial(g) {
+      var p = g.params || {}, n = num(p.n, NaN), q = num(p.p, NaN);
+      if (!(n >= 1 && n <= 2000 && n === Math.floor(n))) return fail('n must be a whole number from 1 to 2000');
+      if (!(q >= 0 && q <= 1)) return fail('p must be between 0 and 1');
+      var mean = n * q, sd = Math.sqrt(n * q * (1 - q)), k0 = n <= 60 ? 0 : Math.max(0, Math.floor(mean - 4.5 * sd)), k1 = n <= 60 ? n : Math.min(n, Math.ceil(mean + 4.5 * sd));
+      var on = {};
+      (g.shade || []).forEach(function (s) {
+        if (!Array.isArray(s)) return;
+        var a = typeof s[0] === 'number' && isFinite(s[0]) ? Math.ceil(s[0]) : 0, b = typeof s[1] === 'number' && isFinite(s[1]) ? Math.floor(s[1]) : n;
+        for (var k = Math.max(0, a); k <= Math.min(n, b); k++) on[k] = 1;
+      });
+      var pmax = 0, total = 0;
+      for (var k = k0; k <= k1; k++) pmax = Math.max(pmax, own.binomialPmf(k, n, q));
+      Object.keys(on).forEach(function (k) { total += TV.binomialPmf(+k, n, q); });
+      var X = scale(k0 - 0.6, k1 + 0.6, ML, W - MR), Y = scale(0, pmax * 1.1 || 1, H - MB, MT), bw = Math.max(1, (X(1) - X(0)) * 0.8), bars = '';
+      for (k = k0; k <= k1; k++) {
+        var y = own.binomialPmf(k, n, q);
+        bars += '<rect class="bar' + (on[k] ? ' on' : '') + '" x="' + n2(X(k) - bw / 2) + '" y="' + n2(Y(y)) + '" width="' + n2(bw) + '" height="' + n2(H - MB - Y(y)) + '"><title>P(X = ' + k + ') = ' + f4(y) + '</title></rect>';
+      }
+      var name = 'Binomial(n = ' + n + ', p = ' + fmt(q) + ')';
+      return frame(name, bars + xAxis(X, k0, k1, H - MB) + yAxis(Y, 0, pmax * 1.1) + marks(X, g.marks, k0 - 1, k1 + 1),
+        esc(name) + (HIDE ? '' : ' · mean ' + esc(fmt(mean)) + ', SD ' + esc(fmt(sd)) + (Object.keys(on).length ? ' · shaded probability = <b>' + f4(total) + '</b>' : '')));
+    }
+
+    // ---------- data pictures ----------
+    function histogram(g, values, density, label) {
+      var d = values || finiteList(g.data);
+      if (d.length < 1) return fail('no numeric data');
+      var lo = Math.min.apply(null, d), hi = Math.max.apply(null, d);
+      if (lo === hi) { lo -= 0.5; hi += 0.5; }
+      var bins = Math.max(1, Math.min(60, Math.floor(g.bins || (values ? 30 : Math.ceil(Math.log(d.length) / Math.LN2) + 1)))), w = (hi - lo) / bins, c = [];
+      for (var i = 0; i < bins; i++) c.push(0);
+      d.forEach(function (x) { c[Math.min(bins - 1, Math.floor((x - lo) / w))]++; });
+      var h = c.map(function (k) { return density ? k / (d.length * w) : k; }), hmax = Math.max.apply(null, h) * 1.1;
+      var extra = density && density.curve ? density.curve : null;
+      if (extra) hmax = Math.max(hmax, extra.peak * 1.1);
+      var X = scale(lo, hi, ML, W - MR), Y = scale(0, hmax, H - MB, MT), bars = h.map(function (v, j) {
+        return '<rect class="bar" x="' + n2(X(lo + j * w)) + '" y="' + n2(Y(v)) + '" width="' + n2(Math.max(0.5, X(lo + w) - X(lo) - 1)) + '" height="' + n2(H - MB - Y(v)) + '"><title>' +
+          esc(fmt(lo + j * w) + ' to ' + fmt(lo + (j + 1) * w) + ': ' + c[j]) + '</title></rect>';
+      }).join('');
+      var curve = '';
+      if (extra) {
+        for (i = 0; i <= 160; i++) { var x = lo + (hi - lo) * i / 160; curve += (i ? 'L' : 'M') + n2(X(x)) + ',' + n2(Y(extra.fn(x))); }
+        curve = '<path class="curve2" d="' + curve + '"/>';
+      }
+      var ms = meanSd(d);
+      return frame(label || 'Histogram of ' + d.length + ' values', bars + curve + xAxis(X, lo, hi, H - MB) + yAxis(Y, 0, hmax),
+        HIDE ? (label ? esc(label) : 'n = ' + d.length) : (label ? esc(label) + ' · ' : '') + 'n = ' + d.length + ', mean <b>' + esc(fmt(ms.mean)) + '</b>, SD <b>' + esc(fmt(ms.sd)) + '</b>' + (density && density.note ? ' · ' + density.note : ''));
+    }
+    function boxplot(g) {
+      var d = finiteList(g.data);
+      if (d.length < 1) return fail('no numeric data');
+      var f = TV.fiveNum(d), lo = f.min, hi = f.max;
+      if (lo === hi) { lo -= 1; hi += 1; }
+      var X = scale(lo - (hi - lo) * 0.05, hi + (hi - lo) * 0.05, ML, W - MR), y = 110, bh = 50;
+      var svg = '<line class="ax" x1="' + n2(X(f.lowWhisker)) + '" y1="' + y + '" x2="' + n2(X(f.q1)) + '" y2="' + y + '"/><line class="ax" x1="' + n2(X(f.q3)) + '" y1="' + y + '" x2="' + n2(X(f.highWhisker)) + '" y2="' + y + '"/>' +
+        '<rect class="bar" x="' + n2(X(f.q1)) + '" y="' + (y - bh / 2) + '" width="' + n2(Math.max(1, X(f.q3) - X(f.q1))) + '" height="' + bh + '"/>' +
+        '<line class="line" x1="' + n2(X(f.median)) + '" y1="' + (y - bh / 2) + '" x2="' + n2(X(f.median)) + '" y2="' + (y + bh / 2) + '"/>' +
+        [f.lowWhisker, f.highWhisker].map(function (v) { return '<line class="ax" x1="' + n2(X(v)) + '" y1="' + (y - 12) + '" x2="' + n2(X(v)) + '" y2="' + (y + 12) + '"/>'; }).join('') +
+        f.outliers.map(function (v) { return '<circle class="bad" cx="' + n2(X(v)) + '" cy="' + y + '" r="4"><title>outlier ' + esc(fmt(v)) + '</title></circle>'; }).join('');
+      return frame('Boxplot of ' + d.length + ' values', svg + xAxis(X, lo - (hi - lo) * 0.05, hi + (hi - lo) * 0.05, H - MB),
+        HIDE ? 'n = ' + d.length : 'Min <b>' + esc(fmt(f.min)) + '</b> · Q1 <b>' + esc(fmt(f.q1)) + '</b> · median <b>' + esc(fmt(f.median)) + '</b> · Q3 <b>' + esc(fmt(f.q3)) + '</b> · max <b>' + esc(fmt(f.max)) + '</b> · IQR ' + esc(fmt(f.iqr)) +
+        (f.outliers.length ? ' · outliers (beyond 1.5 IQR): ' + esc(f.outliers.map(fmt).join(', ')) : ''));
+    }
+    function dotplot(g) {
+      var d = finiteList(g.data);
+      if (d.length < 1) return fail('no numeric data');
+      var lo = Math.min.apply(null, d), hi = Math.max.apply(null, d);
+      if (lo === hi) { lo -= 1; hi += 1; }
+      var step = g.step || (hi - lo) / 40, stack = {}, X = scale(lo - step, hi + step, ML, W - MR), r = 5, dots = '';
+      d.slice().sort(function (a, b) { return a - b; }).forEach(function (v) {
+        var key = Math.round(v / step), h = stack[key] = (stack[key] || 0) + 1;
+        dots += '<circle class="dot" cx="' + n2(X(key * step)) + '" cy="' + n2(H - MB - 4 - (h - 1) * (2 * r + 1) - r) + '" r="' + r + '"><title>' + esc(fmt(v)) + '</title></circle>';
+      });
+      var ms = meanSd(d);
+      return frame('Dotplot of ' + d.length + ' values', dots + xAxis(X, lo - step, hi + step, H - MB), HIDE ? 'n = ' + d.length : 'n = ' + d.length + ', mean <b>' + esc(fmt(ms.mean)) + '</b>, SD <b>' + esc(fmt(ms.sd)) + '</b>');
+    }
+    function scatter(g) {
+      var pts = (Array.isArray(g.points) ? g.points : []).filter(function (p) { return Array.isArray(p) && isFinite(p[0]) && isFinite(p[1]); });
+      if (pts.length < 1) return fail('no points');
+      var xs = pts.map(function (p) { return p[0]; }), ys = pts.map(function (p) { return p[1]; });
+      var line = g.line && isFinite(g.line.slope) && isFinite(g.line.intercept) ? g.line : null;
+      var x0 = Math.min.apply(null, xs), x1 = Math.max.apply(null, xs), y0 = Math.min.apply(null, ys), y1 = Math.max.apply(null, ys);
+      if (line) [x0, x1].forEach(function (x) { var v = line.intercept + line.slope * x; y0 = Math.min(y0, v); y1 = Math.max(y1, v); });
+      var px = (x1 - x0) * 0.06 || 1, py = (y1 - y0) * 0.08 || 1;
+      var X = scale(x0 - px, x1 + px, ML, W - MR), Y = scale(y0 - py, y1 + py, H - MB, MT), svg = '';
+      if (line && g.residuals) svg += pts.map(function (p) { return '<line class="res" x1="' + n2(X(p[0])) + '" y1="' + n2(Y(p[1])) + '" x2="' + n2(X(p[0])) + '" y2="' + n2(Y(line.intercept + line.slope * p[0])) + '"/>'; }).join('');
+      if (line) svg += '<line class="line" x1="' + n2(X(x0 - px)) + '" y1="' + n2(Y(line.intercept + line.slope * (x0 - px))) + '" x2="' + n2(X(x1 + px)) + '" y2="' + n2(Y(line.intercept + line.slope * (x1 + px))) + '"/>';
+      svg += pts.map(function (p) { return '<circle class="dot" cx="' + n2(X(p[0])) + '" cy="' + n2(Y(p[1])) + '" r="4"><title>(' + esc(fmt(p[0])) + ', ' + esc(fmt(p[1])) + ')</title></circle>'; }).join('');
+      var reg = pts.length >= 3 ? TV.regression(pts) : null;
+      return frame('Scatterplot of ' + pts.length + ' points', svg + xAxis(X, x0 - px, x1 + px, H - MB) + yAxis(Y, y0 - py, y1 + py),
+        HIDE ? '' : (line ? 'Line ŷ = <b>' + esc(fmt(line.intercept)) + ' + ' + esc(fmt(line.slope)) + 'x</b>' : '') + (reg ? (line ? ' · ' : '') + 'r = <b>' + esc(fmt(reg.r)) + '</b>, r² = <b>' + esc(fmt(reg.r2)) + '</b>' : ''));
+    }
+    function sampling(g) {
+      var n = Math.floor(num(g.n, NaN));
+      if (!(n >= 1)) return fail('n must be at least 1');
+      var sim;
+      try { sim = TV.simulate({ parent: g.parent || {}, n: n, statistic: g.statistic, reps: g.reps || 1000, seed: g.seed || 1 }); } catch (e) { return fail(e.message); }
+      var th = sim.theory, stat = g.statistic === 'proportion' ? 'p̂' : 'x̄';
+      var curve = th && th.se > 0 ? { fn: function (x) { return own.normalPdf(x, th.mean, th.se); }, peak: own.normalPdf(th.mean, th.mean, th.se) } : null;
+      return histogram({ bins: 30 }, sim.values, { curve: curve, note: th ? 'theory: mean ' + esc(fmt(th.mean)) + ', SE = σ/√n = ' + esc(fmt(th.se)) + ' (dashed curve)' : '' },
+        'Sampling distribution of ' + stat + ' (n = ' + n + ', ' + sim.reps + ' samples)');
+    }
+    function ci(g) {
+      var est = num(g.estimate, NaN), lo = num(g.lo, NaN), hi = num(g.hi, NaN), truth = num(g.truth, null);
+      if (!isFinite(est) || !isFinite(lo) || !isFinite(hi) || lo > hi) return fail('the interval needs an estimate and lo ≤ hi');
+      var a = Math.min(lo, truth == null ? lo : truth), b = Math.max(hi, truth == null ? hi : truth), pad = (b - a) * 0.25 || 1;
+      var X = scale(a - pad, b + pad, ML, W - MR), y = 110;
+      var svg = '<line class="line" x1="' + n2(X(lo)) + '" y1="' + y + '" x2="' + n2(X(hi)) + '" y2="' + y + '" stroke-width="3"/>' +
+        [lo, hi].map(function (v) { return '<line class="line" x1="' + n2(X(v)) + '" y1="' + (y - 10) + '" x2="' + n2(X(v)) + '" y2="' + (y + 10) + '"/>'; }).join('') +
+        '<circle class="dot" cx="' + n2(X(est)) + '" cy="' + y + '" r="5"/>' +
+        (truth != null ? '<line class="mk" x1="' + n2(X(truth)) + '" y1="' + MT + '" x2="' + n2(X(truth)) + '" y2="' + (H - MB) + '"/><text class="mkt" x="' + n2(X(truth) + 4) + '" y="' + (MT + 10) + '">true value</text>' : '');
+      return frame('Confidence interval from ' + fmt(lo) + ' to ' + fmt(hi), svg + xAxis(X, a - pad, b + pad, H - MB),
+        (g.level ? esc(fmt(g.level * 100)) + '% ' : '') + 'interval <b>[' + esc(fmt(lo)) + ', ' + esc(fmt(hi)) + ']</b>, estimate <b>' + esc(fmt(est)) + '</b>, margin ' + esc(fmt((hi - lo) / 2)) +
+        (truth != null ? ' · contains the true value: <b>' + (lo <= truth && truth <= hi ? 'yes' : 'no') + '</b>' : ''));
+    }
+    function table(g) {
+      if (!Array.isArray(g.headers) || !Array.isArray(g.rows)) return fail('a table needs headers and rows');
+      return '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr>' + g.headers.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        g.rows.map(function (r) { return '<tr>' + (Array.isArray(r) ? r : []).map(function (c) { return '<td>' + esc(typeof c === 'number' ? fmt(c) : c) + '</td>'; }).join('') + '</tr>'; }).join('') + '</tbody></table></div>';
+    }
+    // CI coverage picture: one horizontal segment per interval, red when it misses the true mean
+    TV.renderCoverage = function (res, mu, show) {
+      var list = res.intervals.slice(0, show || 50), lo = Math.min.apply(null, list.map(function (x) { return x.lo; })), hi = Math.max.apply(null, list.map(function (x) { return x.hi; }));
+      var X = scale(lo, hi, ML, W - MR), step = (H - MB - MT) / list.length, svg = '<line class="mk" x1="' + n2(X(mu)) + '" y1="' + MT + '" x2="' + n2(X(mu)) + '" y2="' + (H - MB) + '"/>';
+      svg += list.map(function (x, i) { var yy = n2(MT + step * (i + 0.5)); return '<line class="' + (x.covers ? 'ok' : 'bad') + '" stroke-width="2" x1="' + n2(X(x.lo)) + '" y1="' + yy + '" x2="' + n2(X(x.hi)) + '" y2="' + yy + '"/>'; }).join('');
+      var miss = list.filter(function (x) { return !x.covers; }).length;
+      return frame(list.length + ' confidence intervals, ' + miss + ' miss the true mean', svg + xAxis(X, lo, hi, H - MB),
+        'Showing ' + list.length + ' intervals (' + miss + ' miss, in red) · coverage over all ' + res.intervals.length + ' samples: <b>' + f4(res.rate) + '</b>');
+    };
+    // power curve of a z test across true means
+    TV.renderPower = function (o) {
+      var se = o.sigma / Math.sqrt(o.n), lo = o.mu0 - 4 * se, hi = o.mu0 + 4 * se, X = scale(lo, hi, ML, W - MR), Y = scale(0, 1, H - MB, MT), d = '';
+      for (var i = 0; i <= 160; i++) { var m = lo + (hi - lo) * i / 160; d += (i ? 'L' : 'M') + n2(X(m)) + ',' + n2(Y(TV.power({ mu0: o.mu0, mu: m, sigma: o.sigma, n: o.n, alpha: o.alpha, tails: o.tails }))); }
+      var pw = TV.power(o);
+      return frame('Power curve', '<path class="curve" d="' + d + '"/>' + xAxis(X, lo, hi, H - MB) + yAxis(Y, 0, 1) + marks(X, [{ x: o.mu, label: 'true μ' }], lo, hi),
+        'Power at μ = ' + esc(fmt(o.mu)) + ': <b>' + f4(pw) + '</b> · P(Type II error) = <b>' + f4(1 - pw) + '</b> · α = ' + esc(fmt(o.alpha)));
+    };
+    TV.render = function (g, opts) {
+      if (!g || typeof g !== 'object') return fail('no graph');
+      HIDE = !!(opts && opts.hide);
+      if (HIDE && g.type === 'ci') return '<div class="os-empty">The interval picture appears after you answer.</div>';
+      try {
+        if (g.type === 'normal' || g.type === 't' || g.type === 'chisq' || g.type === 'f') return continuous(g);
+        if (g.type === 'binomial') return binomial(g);
+        if (g.type === 'histogram') return histogram(g);
+        if (g.type === 'boxplot') return boxplot(g);
+        if (g.type === 'dotplot') return dotplot(g);
+        if (g.type === 'scatter') return scatter(g);
+        if (g.type === 'sampling') return sampling(g);
+        if (g.type === 'ci') return ci(g);
+        if (g.type === 'table') return table(g);
+        return fail('unknown graph type ' + String(g.type).slice(0, 20));
+      } catch (e) { return fail(e.message); }
+    };
+  })();
+  // </tv-core>
+</script>
+<script>
+  // ======================= Graph Lab (interactive; uses TV above) =======================
+  // Each lab = controls (sliders / fields) + an output that is recomputed on every input, without repainting the page, so typing
+  // keeps focus. Every number shown is computed by TV (or TS when present); nothing is canned.
+  (function () {
+    var TVL = window.TVL = {
+      cur: 'normal', seed: 1,
+      S: {
+        normal: { mu: 100, sd: 15, a: 85, b: 115, mode: 'between', pct: 0.9 },
+        t: { df: 5, alpha: 0.05, tails: '2' },
+        chisq: { df: 4, alpha: 0.05 },
+        f: { d1: 3, d2: 20, alpha: 0.05 },
+        binomial: { n: 20, p: 0.3, a: 0, b: 5, approx: false },
+        clt: { parent: 'exponential', n: 5, reps: 2000 },
+        ci: { level: 0.95, n: 15, method: 't' },
+        test: { mu0: 100, mu: 104, sd: 15, n: 36, alpha: 0.05, tails: '2', xbar: 105 },
+        reg: { slope: 2, intercept: 5, noise: 4, n: 25, outlier: false, residuals: true },
+        tables: { z: 1.96, p: 0.975, df: 10, tp: 0.975, cdf: 3.84, kind: 't' }
+      },
+      LABS: [['normal', 'Normal probability'], ['t', 't vs normal'], ['chisq', 'Chi-square'], ['f', 'F'], ['binomial', 'Binomial'], ['clt', 'CLT / sampling'],
+        ['ci', 'CI coverage'], ['test', 'Test · p-value · power'], ['reg', 'Regression'], ['tables', 'z / t / χ² / F tables']],
+      html: function () {
+        return '<div class="tvl-tabs" role="tablist">' + TVL.LABS.map(function (l) {
+          return '<button role="tab" aria-selected="' + (l[0] === TVL.cur) + '" class="' + (l[0] === TVL.cur ? 'on' : '') + '" onclick="TVL.pick(\'' + l[0] + '\')">' + esc(l[1]) + '</button>';
+        }).join('') + '</div><div class="tvl" id="tvl"><div class="card os-form" id="tvl-ctl">' + TVL.controls(TVL.cur) + '</div><div id="tvl-out" aria-live="polite">' + TVL.out(TVL.cur) + '</div></div>';
+      },
+      pick: function (lab) { TVL.cur = lab; var root = document.getElementById('tvl-root'); if (root) root.innerHTML = TVL.html(); },
+      set: function (k, v, redrawControls) {
+        var s = TVL.S[TVL.cur];
+        s[k] = typeof s[k] === 'number' ? parseFloat(v) : typeof s[k] === 'boolean' ? !!v : v;
+        var lbl = document.getElementById('tvl-v-' + k);
+        if (lbl) lbl.textContent = v;
+        if (redrawControls) { var c = document.getElementById('tvl-ctl'); if (c) c.innerHTML = TVL.controls(TVL.cur); }
+        var o = document.getElementById('tvl-out');
+        if (o) o.innerHTML = TVL.out(TVL.cur);
+      },
+      reseed: function () { TVL.seed += 1; var o = document.getElementById('tvl-out'); if (o) o.innerHTML = TVL.out(TVL.cur); },
+      // controls
+      range: function (k, label, min, max, step) {
+        var v = TVL.S[TVL.cur][k];
+        return '<label>' + esc(label) + ' <span class="tvl-num" id="tvl-v-' + k + '">' + esc(v) + '</span><input type="range" id="os-f-tvl-' + k + '" min="' + min + '" max="' + max + '" step="' + step +
+          '" value="' + esc(v) + '" oninput="TVL.set(\'' + k + '\',this.value)" aria-label="' + esc(label) + '"></label>';
+      },
+      field: function (k, label, step) {
+        return '<label>' + esc(label) + '<input type="number" id="os-f-tvl-' + k + '" step="' + (step || 'any') + '" value="' + esc(TVL.S[TVL.cur][k]) + '" oninput="TVL.set(\'' + k + '\',this.value)"></label>';
+      },
+      select: function (k, label, opts, redraw) {
+        var v = String(TVL.S[TVL.cur][k]);
+        return '<label>' + esc(label) + '<select id="os-f-tvl-' + k + '" onchange="TVL.set(\'' + k + '\',this.value' + (redraw ? ',true' : '') + ')">' + opts.map(function (o) {
+          return '<option value="' + esc(o[0]) + '"' + (String(o[0]) === v ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join('') + '</select></label>';
+      },
+      check: function (k, label) {
+        return '<label class="os-row" style="display:flex"><input type="checkbox" id="os-f-tvl-' + k + '" style="width:auto"' + (TVL.S[TVL.cur][k] ? ' checked' : '') + ' onchange="TVL.set(\'' + k + '\',this.checked)"> ' + esc(label) + '</label>';
+      },
+      ALPHA: [[0.1, '0.10'], [0.05, '0.05'], [0.025, '0.025'], [0.01, '0.01']],
+      controls: function (lab) {
+        var R = TVL.range, F = TVL.field, Sel = TVL.select, C = TVL.check, reseed = '<button class="os-btn" type="button" onclick="TVL.reseed()">New random samples</button>';
+        if (lab === 'normal') return F('mu', 'Mean μ') + F('sd', 'Standard deviation σ') + Sel('mode', 'Probability of', [['left', 'X < a'], ['right', 'X > a'], ['between', 'a < X < b'], ['outside', 'X < a or X > b']], true) +
+          F('a', 'a') + (/between|outside/.test(TVL.S.normal.mode) ? F('b', 'b') : '') + F('pct', 'Percentile p (inverse: x with P(X < x) = p)');
+        if (lab === 't') return R('df', 'Degrees of freedom', 1, 60, 1) + Sel('alpha', 'α', TVL.ALPHA) + Sel('tails', 'Tails', [['2', 'two-sided'], ['1', 'upper'], ['-1', 'lower']]);
+        if (lab === 'chisq') return R('df', 'Degrees of freedom', 1, 30, 1) + Sel('alpha', 'α (right tail)', TVL.ALPHA);
+        if (lab === 'f') return R('d1', 'Numerator df', 1, 30, 1) + R('d2', 'Denominator df', 1, 60, 1) + Sel('alpha', 'α (right tail)', TVL.ALPHA);
+        if (lab === 'binomial') return R('n', 'Trials n', 1, 100, 1) + R('p', 'Success probability p', 0, 1, 0.01) + F('a', 'From k =', 1) + F('b', 'To k =', 1) + C('approx', 'Compare the normal approximation');
+        if (lab === 'clt') return Sel('parent', 'Population shape', [['normal', 'Normal'], ['uniform', 'Uniform'], ['exponential', 'Right-skewed (exponential)'], ['bernoulli', 'Yes/no, p = 0.2 (proportion)']]) +
+          R('n', 'Sample size n', 1, 100, 1) + Sel('reps', 'Number of samples', [[500, '500'], [2000, '2000'], [5000, '5000']]) + reseed;
+        if (lab === 'ci') return Sel('level', 'Confidence level', [[0.8, '80%'], [0.9, '90%'], [0.95, '95%'], [0.99, '99%']]) + R('n', 'Sample size n', 2, 100, 1) +
+          Sel('method', 'Interval', [['t', 't (σ unknown, uses s)'], ['z', 'z (σ known)']]) + reseed;
+        if (lab === 'test') return F('mu0', 'Null value μ₀') + F('xbar', 'Observed sample mean x̄') + F('sd', 'Population σ') + R('n', 'Sample size n', 2, 400, 1) +
+          Sel('alpha', 'α', TVL.ALPHA) + Sel('tails', 'Alternative', [['2', 'μ ≠ μ₀'], ['1', 'μ > μ₀'], ['-1', 'μ < μ₀']]) + F('mu', 'True μ (for power)');
+        if (lab === 'reg') return R('slope', 'True slope', -5, 5, 0.1) + R('intercept', 'True intercept', -20, 20, 0.5) + R('noise', 'Noise σ', 0, 15, 0.5) + R('n', 'Points', 3, 80, 1) +
+          C('outlier', 'Add one influential point') + C('residuals', 'Show residuals') + reseed;
+        if (lab === 'tables') return Sel('kind', 'Look up', [['z', 'Standard normal (z)'], ['t', 't'], ['chisq', 'Chi-square'], ['f', 'F']], true) +
+          (TVL.S.tables.kind === 'z' ? F('z', 'z → Φ(z)') + F('p', 'p → z with Φ(z) = p') : F('df', TVL.S.tables.kind === 'f' ? 'df1, then df2 below' : 'Degrees of freedom', 1) +
+            (TVL.S.tables.kind === 'f' ? F('d2', 'df2', 1) : '') + F('tp', 'Cumulative p → critical value') + F('cdf', 'Value → cumulative p'));
+        return '';
+      },
+      // outputs
+      out: function (lab) {
+        var s = TVL.S[lab], f4 = TV.f4, fmt = TV.fmt, bad = function (m) { return '<div class="os-err">' + esc(m) + '</div>'; };
+        try {
+          if (lab === 'normal') {
+            if (!(s.sd > 0)) return bad('σ must be positive.');
+            var shade = s.mode === 'left' ? [[null, s.a]] : s.mode === 'right' ? [[s.a, null]] : s.mode === 'between' ? [[Math.min(s.a, s.b), Math.max(s.a, s.b)]] : [[null, Math.min(s.a, s.b)], [Math.max(s.a, s.b), null]];
+            var mk = [{ x: s.a, label: 'a = ' + fmt(s.a) + ' (z = ' + fmt((s.a - s.mu) / s.sd) + ')' }];
+            if (/between|outside/.test(s.mode)) mk.push({ x: s.b, label: 'b = ' + fmt(s.b) + ' (z = ' + fmt((s.b - s.mu) / s.sd) + ')' });
+            var inv = s.pct > 0 && s.pct < 1 ? TV.normalInv(s.pct, s.mu, s.sd) : null;
+            return TV.render({ type: 'normal', params: { mu: s.mu, sigma: s.sd }, shade: shade, marks: mk }) +
+              '<p class="tv-cap">Standardize: z = (x − μ) / σ. ' + (inv != null ? 'The ' + esc(fmt(s.pct * 100)) + 'th percentile is x = <b>' + esc(fmt(inv)) + '</b> (z = ' + esc(fmt(TV.normalInv(s.pct))) + ').' : '') + '</p>';
+          }
+          if (lab === 't') {
+            var a = +s.alpha, tails = +s.tails, crit = TV.tInv(1 - (tails === 2 ? a / 2 : a), s.df), zc = TV.normalInv(1 - (tails === 2 ? a / 2 : a));
+            var sh = tails === 2 ? [[null, -crit], [crit, null]] : tails === 1 ? [[crit, null]] : [[null, -crit]];
+            return TV.render({ type: 't', params: { df: s.df }, shade: sh, marks: tails === 2 ? [{ x: -crit, label: '−t*' }, { x: crit, label: 't*' }] : [{ x: tails * crit, label: 't*' }], overlay: { type: 'normal', params: { mu: 0, sigma: 1 } } }) +
+              '<p class="tv-cap">Critical value t* = <b>' + esc(fmt(tails * crit)) + '</b> with df = ' + esc(s.df) + ' vs z* = ' + esc(fmt(tails * zc)) + ' (dashed: standard normal). Heavier tails need a bigger cutoff; as df grows, t approaches z.</p>';
+          }
+          if (lab === 'chisq') {
+            var c2 = TV.chisqInv(1 - s.alpha, s.df);
+            return TV.render({ type: 'chisq', params: { df: s.df }, shade: [[c2, null]], marks: [{ x: c2, label: 'χ²* = ' + fmt(c2) }] }) +
+              '<p class="tv-cap">Reject H₀ when the χ² statistic exceeds <b>' + esc(fmt(c2)) + '</b> (df = ' + esc(s.df) + ', α = ' + esc(s.alpha) + '). Mean of χ² = df = ' + esc(s.df) + '.</p>';
+          }
+          if (lab === 'f') {
+            var fc = TV.fInv(1 - s.alpha, s.d1, s.d2);
+            return TV.render({ type: 'f', params: { d1: s.d1, d2: s.d2 }, shade: [[fc, null]], marks: [{ x: fc, label: 'F* = ' + fmt(fc) }] }) +
+              '<p class="tv-cap">One-way ANOVA rejects H₀ (all means equal) when F exceeds <b>' + esc(fmt(fc)) + '</b> with df = (' + esc(s.d1) + ', ' + esc(s.d2) + ').</p>';
+          }
+          if (lab === 'binomial') {
+            var n = Math.round(s.n), lo = Math.max(0, Math.round(Math.min(s.a, s.b))), hi = Math.min(n, Math.round(Math.max(s.a, s.b)));
+            var exact = TV.binomialCdf(hi, n, s.p) - (lo > 0 ? TV.binomialCdf(lo - 1, n, s.p) : 0), mu = n * s.p, sd = Math.sqrt(n * s.p * (1 - s.p));
+            var html = TV.render({ type: 'binomial', params: { n: n, p: s.p }, shade: [[lo, hi]] }) + '<p class="tv-cap">P(' + lo + ' ≤ X ≤ ' + hi + ') = <b>' + f4(exact) + '</b> exactly.';
+            if (s.approx && sd > 0) {
+              var ap = TV.normalCdf(hi + 0.5, mu, sd) - TV.normalCdf(lo - 0.5, mu, sd), okRule = mu >= 10 && n * (1 - s.p) >= 10;
+              html += ' Normal approximation with continuity correction: Φ((' + (hi + 0.5) + ' − ' + fmt(mu) + ')/' + fmt(sd) + ') − Φ((' + (lo - 0.5) + ' − ' + fmt(mu) + ')/' + fmt(sd) + ') = <b>' + f4(ap) + '</b> (error ' +
+                f4(Math.abs(ap - exact)) + '). np = ' + fmt(mu) + ', n(1 − p) = ' + fmt(n * (1 - s.p)) + ': ' + (okRule ? 'both ≥ 10, so the approximation is allowed.' : 'below 10, so do not use the approximation.');
+            }
+            return html + '</p>';
+          }
+          if (lab === 'clt') {
+            var par = { normal: { dist: 'normal', params: { mu: 10, sigma: 3 } }, uniform: { dist: 'uniform', params: { a: 0, b: 20 } }, exponential: { dist: 'exponential', params: { mean: 10 } },
+              bernoulli: { dist: 'bernoulli', params: { p: 0.2 } } }[s.parent], stat = s.parent === 'bernoulli' ? 'proportion' : 'mean';
+            return '<div class="os-grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr))">' +
+              TV.render({ type: 'sampling', parent: par, n: 1, statistic: stat, reps: +s.reps, seed: TVL.seed }) +
+              TV.render({ type: 'sampling', parent: par, n: Math.round(s.n), statistic: stat, reps: +s.reps, seed: TVL.seed + 1000 }) + '</div>' +
+              '<p class="tv-cap">Left: the population itself (samples of size 1). Right: the averages of samples of size ' + Math.round(s.n) + '. The spread shrinks like σ/√n and the shape turns normal as n grows (rule of thumb n ≥ 30 for skewed populations' +
+              (stat === 'proportion' ? '; for proportions np ≥ 10 and n(1 − p) ≥ 10' : '') + ').</p>';
+          }
+          if (lab === 'ci') {
+            var res = TV.ciCoverage({ mu: 50, sigma: 10, n: Math.round(s.n), level: +s.level, reps: 1000, seed: TVL.seed, method: s.method });
+            return TV.renderCoverage(res, 50, 50) + '<p class="tv-cap">Each line is one sample\'s ' + esc(fmt(s.level * 100)) + '% interval for a population with μ = 50, σ = 10. In the long run about ' + esc(fmt(s.level * 100)) +
+              '% of intervals contain μ; any single interval either does or does not. Critical value used: ' + esc(fmt(res.crit)) + '.</p>';
+          }
+          if (lab === 'test') {
+            if (!(s.sd > 0 && s.n >= 1)) return bad('σ must be positive and n at least 1.');
+            var se = s.sd / Math.sqrt(s.n), z = (s.xbar - s.mu0) / se, t2 = +s.tails, al = +s.alpha;
+            var pv = t2 === 2 ? 2 * (1 - TV.normalCdf(Math.abs(z))) : t2 === 1 ? 1 - TV.normalCdf(z) : TV.normalCdf(z);
+            var zc2 = TV.normalInv(1 - (t2 === 2 ? al / 2 : al)), cut = function (zz) { return s.mu0 + zz * se; };
+            var rej = t2 === 2 ? [[null, cut(-zc2)], [cut(zc2), null]] : t2 === 1 ? [[cut(zc2), null]] : [[null, cut(-zc2)]];
+            return TV.render({ type: 'normal', params: { mu: s.mu0, sigma: se }, shade: rej, marks: [{ x: s.xbar, label: 'x̄ = ' + fmt(s.xbar) }] }) +
+              '<p class="tv-cap">Under H₀ the sample mean is Normal(μ₀ = ' + esc(fmt(s.mu0)) + ', SE = σ/√n = ' + esc(fmt(se)) + '); shaded = rejection region (area α = ' + esc(fmt(al)) + '). ' +
+              'Test statistic z = (x̄ − μ₀)/SE = <b>' + esc(fmt(z)) + '</b>, p-value = <b>' + f4(pv) + '</b> → <b>' + (pv <= al ? 'reject H₀' : 'fail to reject H₀') + '</b> at α = ' + esc(fmt(al)) + '.</p>' +
+              TV.renderPower({ mu0: s.mu0, mu: s.mu, sigma: s.sd, n: s.n, alpha: al, tails: t2 });
+          }
+          if (lab === 'reg') {
+            var r = TV.rng(TVL.seed), pts = [];
+            for (var i = 0; i < Math.round(s.n); i++) { var x = r() * 10, u = Math.max(1e-12, r()), v = r(); pts.push([x, s.intercept + s.slope * x + s.noise * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v)]); }
+            if (s.outlier) pts.push([14, s.intercept + s.slope * 14 - 6 * Math.max(3, s.noise)]);
+            var fit = TV.regression(pts);
+            var resid = fit.residuals.map(function (q) { return [q.x, q.res]; });
+            return TV.render({ type: 'scatter', points: pts, line: { slope: fit.slope, intercept: fit.intercept }, residuals: s.residuals }) +
+              '<p class="tv-cap">Least-squares line ŷ = <b>' + esc(fmt(fit.intercept)) + ' + ' + esc(fmt(fit.slope)) + 'x</b> (true line: ' + esc(fmt(s.intercept)) + ' + ' + esc(fmt(s.slope)) + 'x). r = <b>' + esc(fmt(fit.r)) +
+              '</b>, r² = <b>' + esc(fmt(fit.r2)) + '</b>: ' + esc(fmt(fit.r2 * 100)) + '% of the variation in y is explained by x.' + (s.outlier ? ' The added point at x = 14 pulls the line: compare with it unticked.' : '') + '</p>' +
+              TV.render({ type: 'scatter', points: resid, line: { slope: 0, intercept: 0 } }) + '<p class="tv-cap">Residual plot (y − ŷ against x): no pattern means a line fits; a curve or a funnel means it does not.</p>';
+          }
+          if (lab === 'tables') return TVL.tableOut(s);
+        } catch (e) { return bad(e.message); }
+        return '';
+      },
+      tableOut: function (s) {
+        var f4 = TV.f4, fmt = TV.fmt;
+        if (s.kind === 'z') {
+          var z = s.z, rows = [], hitRow = Math.trunc(z * 10) / 10, hitNeg = z < 0, hitCol = Math.round(Math.abs(z * 100)) % 10;
+          for (var i = -34; i <= 34; i++) rows.push(i / 10);
+          rows.splice(34, 0, -0); // the -0.0 row (z from -0.09 to 0) and the 0.0 row are different rows
+          var grid = '<div class="os-tbl-wrap" style="max-height:320px;overflow:auto"><table class="tv-ztab"><thead><tr><th>z</th>' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (c) { return '<th>.0' + c + '</th>'; }).join('') + '</tr></thead><tbody>' +
+            rows.map(function (row) {
+              var neg = row < 0 || 1 / row < 0;
+              return '<tr><th>' + (neg ? '−' : '') + Math.abs(row).toFixed(1) + '</th>' + [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (c) {
+                var zz = neg ? row - c / 100 : row + c / 100;
+                return '<td' + (Math.abs(row) === Math.abs(hitRow) && neg === hitNeg && c === hitCol ? ' class="hit"' : '') + '>' + TV.normalCdf(zz).toFixed(4) + '</td>';
+              }).join('') + '</tr>';
+            }).join('') + '</tbody></table></div>';
+          var zi = s.p > 0 && s.p < 1 ? TV.normalInv(s.p) : null;
+          return '<div class="card"><p class="tv-cap">Φ(' + esc(fmt(z)) + ') = P(Z < ' + esc(fmt(z)) + ') = <b>' + f4(TV.normalCdf(z)) + '</b> · P(Z > ' + esc(fmt(z)) + ') = <b>' + f4(1 - TV.normalCdf(z)) + '</b> · two-tailed P(|Z| > ' + esc(fmt(Math.abs(z))) + ') = <b>' +
+            f4(2 * (1 - TV.normalCdf(Math.abs(z)))) + '</b>' + (zi != null ? ' · z with Φ(z) = ' + esc(fmt(s.p)) + ': <b>' + esc(fmt(zi)) + '</b>' : '') + '</p>' + grid + '</div>';
+        }
+        var k = s.kind, df = s.df, d2 = s.d2 || 20, inv = k === 't' ? TV.tInv(s.tp, df) : k === 'chisq' ? TV.chisqInv(s.tp, df) : TV.fInv(s.tp, df, d2);
+        var cdf = k === 't' ? TV.tCdf(s.cdf, df) : k === 'chisq' ? TV.chisqCdf(s.cdf, df) : TV.fCdf(s.cdf, df, d2), name = k === 't' ? 't' : k === 'chisq' ? 'χ²' : 'F';
+        var common = [0.9, 0.95, 0.975, 0.99, 0.995];
+        return '<div class="card"><p class="tv-cap">' + name + ' with df = ' + esc(df) + (k === 'f' ? ', ' + esc(d2) : '') + ': value with cumulative ' + esc(fmt(s.tp)) + ' = <b>' + esc(fmt(inv)) + '</b> · P(' + name + ' < ' + esc(fmt(s.cdf)) + ') = <b>' + f4(cdf) +
+          '</b>, right tail <b>' + f4(1 - cdf) + '</b>' + (k === 't' ? ', two-tailed P(|t| > ' + esc(fmt(Math.abs(s.cdf))) + ') = <b>' + f4(2 * (1 - TV.tCdf(Math.abs(s.cdf), df))) + '</b>' : '') + '</p>' +
+          TV.render({ type: 'table', headers: ['cumulative p'].concat(common.map(String)), rows: [['critical value'].concat(common.map(function (p) { return Number((k === 't' ? TV.tInv(p, df) : k === 'chisq' ? TV.chisqInv(p, df) : TV.fInv(p, df, d2)).toFixed(4)); }))] }) + '</div>';
+      }
+    };
+    TVL.S.tables.d2 = 20;
+  })();
+</script>
+
+<style>
+  /* Tutor pages (Module 8, claude1 2026-12-07) */
+  .tu-tabs { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 14px; }
+  .tu-tabs a { padding: 6px 11px; border-radius: 9px; font-size: 13px; color: var(--muted); border: 1px solid transparent; }
+  .tu-tabs a.on { color: var(--text); border-color: var(--line); background: var(--card2); }
+  .tu-stem { font-size: 15px; line-height: 1.55; white-space: pre-wrap; }
+  .tu-item { display: grid; gap: 12px; }
+  .tu-choices { display: grid; gap: 6px; }
+  .tu-choices label { display: flex; gap: 8px; align-items: baseline; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; font-size: 14px; color: var(--text); }
+  .tu-conf { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tu-conf label { border: 1px solid var(--line); border-radius: 9px; padding: 5px 10px; font-size: 12px; cursor: pointer; color: var(--muted); display: inline-flex; gap: 5px; align-items: center; }
+  .tu-steps ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 14px; }
+  .tu-ok { color: var(--green); font-weight: 600; } .tu-bad { color: var(--red); font-weight: 600; }
+  .tu-hint { border-left: 3px solid var(--amber); padding: 6px 10px; background: var(--card2); border-radius: 0 8px 8px 0; font-size: 14px; }
+  .tu-timer { font: 600 18px var(--mono); }
+  .tu-formula { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; }
+  .tu-formula dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+  .tu-formula dt { color: var(--muted); } .tu-formula dd { margin: 0; font-family: var(--mono); }
+  .tu-label { font: 600 11px var(--mono); color: var(--violet); letter-spacing: .04em; text-transform: uppercase; }
+</style>
+<script>
+  // ======================= Personal OS · Tutor =======================
+  // Engine-first: every page uses codex1's tutor.* functions (BKT learner model, FSRS scheduling, item bank, AI generation) when they
+  // are registered. Until then Practice, Learn and Exam run on the page with codex2's deterministic generators (window.TS), clearly
+  // marked as not saved; Graph Lab, tables and the formula sheet need no server at all. Nothing here invents a number.
+  (function () {
+    var TABS = [['', 'Home'], ['practice', 'Practice'], ['review', 'Review'], ['learn', 'Learn'], ['exam', 'Exam'], ['ask', 'Ask'], ['explain', 'Explain back'],
+      ['lab', 'Graph lab'], ['formulas', 'Formula sheet'], ['analytics', 'Analytics'], ['material', 'Material']];
+    var ENGINE_MISSING = /Unknown OS function/;
+    function tabs(sub) {
+      return '<div class="tu-tabs" role="tablist">' + TABS.map(function (t) {
+        return '<a role="tab" aria-selected="' + (sub === t[0]) + '" class="' + (sub === t[0] ? 'on' : '') + '" href="#/os/tutor' + (t[0] ? '/' + t[0] : '') + '">' + esc(t[1]) + '</a>';
+      }).join('') + '</div>';
+    }
+    function TSok() { return !!(window.TS && typeof TS.generate === 'function' && Array.isArray(TS.skills)); }
+    // engine state for a call: {missing} when codex1's engine has not registered it yet
+    function engine(name, args) {
+      var st = OS.load(name, args || {});
+      return { st: st, missing: !!(st.error && ENGINE_MISSING.test(st.error)) };
+    }
+    function missing(fn, extra) {
+      return '<div class="card"><p><b>The Tutor engine is not installed yet.</b> This page fills in once codex1\'s engine registers <code>' + esc(fn) + '</code>.</p>' + (extra || '') + '</div>';
+    }
+    function localNote() { return '<p class="os-badge warn" style="display:inline-block">Running on this page with the built-in STA301 generators: answers are checked exactly, but progress is not saved until the Tutor engine is installed.</p>'; }
+    function blur() { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }
+    function paint() { blur(); OS.rerender(); }
+    function rand() { return Math.floor(Math.random() * 1e9); }
+
+    // ---------- items (approved TS item shape) ----------
+    function itemId(it) { return it.id || [it.skillIds && it.skillIds[0], it.seed, it.difficulty].join(':'); }
+    function check(it, resp) {
+      if (window.TS && typeof TS.check === 'function') return TS.check(it, resp);
+      var a = it.answer || {}, ms = it.misconceptions || [];
+      if (a.type === 'number') {
+        var v = parseFloat(resp), tol = a.tolerance == null ? 1e-4 : a.tolerance, ok = isFinite(v) && Math.abs(v - a.value) <= tol;
+        var mis = ok ? null : ms.filter(function (m) { return isFinite(m.answer) && Math.abs(v - m.answer) <= tol; })[0];
+        return { correct: ok, misconception: mis ? mis.code : null, feedback: ok ? 'Correct.' : mis ? mis.feedback : 'Not quite. Compare your work with the solution steps.' };
+      }
+      var okc = resp === a.id, misc = okc ? null : ms.filter(function (m) { return m.answer === resp; })[0];
+      return { correct: okc, misconception: misc ? misc.code : null, feedback: okc ? 'Correct.' : misc ? misc.feedback : 'Not quite. Compare your work with the solution steps.' };
+    }
+    function answerText(a) {
+      if (!a) return '';
+      if (a.type === 'number') return TV.fmt(a.value);
+      var c = (a.choices || []).filter(function (x) { return x.id === a.id; })[0];
+      return c ? c.text : a.id;
+    }
+    function givens(g) {
+      if (!g || typeof g !== 'object' || !Object.keys(g).length) return '';
+      var o = {};
+      Object.keys(g).forEach(function (k) { o[k.replace(/([A-Z])/g, ' $1').toLowerCase()] = typeof g[k] === 'number' ? TV.fmt(g[k]) : typeof g[k] === 'object' ? JSON.stringify(g[k]) : g[k]; });
+      return OS.ui.kv(o);
+    }
+    // hints in 3 levels (nudge, strategy, worked step); the engine's tutor.hint when present, else from the item's own steps
+    function localHint(it, level) {
+      var st = it.steps || [];
+      if (!st.length) return 'No hints for this item.';
+      if (level === 1) return 'Start here: ' + st[0].prompt;
+      if (level === 2) return 'Plan: ' + st.map(function (s, i) { return (i + 1) + ') ' + s.prompt; }).join('  ');
+      return 'Worked first step: ' + st[0].prompt + ' → ' + answerText(st[0].answer) + '. ' + (st[0].explanation || '');
+    }
+    // one item, in any mode. S = session state {item, phase, hints, result, conf, started, stepMode, stepResults, fade}
+    function itemHtml(S, ctx) {
+      var it = S.item, a = it.answer || {}, done = S.phase === 'feedback', input;
+      if (a.type === 'choice') {
+        input = '<div class="tu-choices" role="radiogroup" aria-label="Answer">' + (a.choices || []).map(function (c) {
+          return '<label><input type="radio" name="tu-ans" value="' + esc(c.id) + '"' + (done ? ' disabled' : '') + (S.response === c.id ? ' checked' : '') + '> ' + esc(c.text) + '</label>';
+        }).join('') + '</div>';
+      } else input = '<label class="os-form" style="max-width:260px">Your answer<input id="os-f-tu-ans" inputmode="decimal" autocomplete="off"' + (done ? ' disabled' : '') + ' value="' + esc(S.response || '') + '"></label>';
+      var conf = '<div><div class="dim" style="font-size:12px;margin-bottom:4px">How sure are you? (needed: it trains your calibration)</div><div class="tu-conf" role="radiogroup" aria-label="Confidence">' +
+        [1, 2, 3, 4, 5].map(function (c) { return '<label><input type="radio" name="tu-conf" value="' + c + '"' + (S.conf === c ? ' checked' : '') + (done ? ' disabled' : '') + '> ' + ['guess', 'unsure', 'maybe', 'likely', 'certain'][c - 1] + '</label>'; }).join('') + '</div></div>';
+      var hints = (S.hints || []).map(function (h, i) { return '<div class="tu-hint"><b>Hint ' + (i + 1) + '</b> ' + esc(h) + '</div>'; }).join('');
+      var steps = '';
+      if (S.stepMode && !done) steps = '<div class="card tu-steps"><div class="tu-label">Step by step</div><ol>' + (it.steps || []).map(function (st, i) {
+        var r = (S.stepResults || {})[i];
+        return '<li>' + esc(st.prompt) + ' <span class="os-row" style="display:inline-flex"><input id="os-f-tu-step-' + i + '" style="width:120px" inputmode="decimal" value="' + esc(r ? r.value : '') + '">' +
+          '<button class="os-btn" onclick="TU.checkStep(' + i + ')">Check</button>' + (r ? (r.ok ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗ ' + esc(r.msg) + '</span>') : '') + '</span></li>';
+      }).join('') + '</ol></div>';
+      var fb = '';
+      if (done) {
+        var R = S.result;
+        fb = '<div class="card"><div class="' + (R.correct ? 'tu-ok' : 'tu-bad') + '">' + (R.correct ? 'Correct' : 'Not correct') + '</div><p>' + esc(R.feedback || '') + '</p>' +
+          (R.misconception ? '<p class="dim">Misconception: ' + esc(R.misconception) + '</p>' : '') + '<p>Answer: <b>' + esc(answerText(a)) + '</b></p>' +
+          (R.pLAfter != null ? '<p class="dim">Mastery estimate for this skill: ' + Math.round(R.pLBefore * 100) + '% → ' + Math.round(R.pLAfter * 100) + '%' + (R.nextReviewAt ? ' · next review ' + esc(TW_WHEN(R.nextReviewAt)) : '') + '</p>' : '') +
+          '<div class="tu-steps"><div class="tu-label">Worked solution</div><ol>' + (it.steps || []).map(function (st) {
+            return '<li>' + esc(st.prompt) + ' → <b>' + esc(answerText(st.answer)) + '</b>' + (st.explanation ? '<div class="dim">' + esc(st.explanation) + '</div>' : '') + '</li>'; }).join('') + '</ol></div>' +
+          '<label class="os-form" style="margin-top:10px">Explain in one sentence why the method works (self-explanation)<textarea id="os-f-tu-why" rows="2">' + esc(S.why || '') + '</textarea></label>' +
+          '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.next()">Next problem</button></div></div>';
+      }
+      return '<div class="tu-item card">' + (it.source === 'ai' ? '<span class="tu-label">AI-generated item</span>' : '') +
+        '<div class="tu-stem">' + esc(it.stem) + '</div>' + givens(it.givens) + (it.graph ? TV.render(it.graph, { hide: !done }) : '') +
+        (done ? '' : input + conf + hints + steps + '<div class="os-row"><button class="os-btn primary" onclick="TU.submit()">Check answer</button>' +
+          ((S.hints || []).length < 3 ? '<button class="os-btn" onclick="TU.hint()">Hint ' + ((S.hints || []).length + 1) + ' of 3</button>' : '') +
+          '<button class="os-btn" onclick="TU.toggleSteps()">' + (S.stepMode ? 'Hide steps' : 'Solve step by step') + '</button>' + (ctx && ctx.skip ? '<button class="os-btn" onclick="TU.next()">Skip</button>' : '') + '</div>') + fb + '</div>';
+    }
+    function readResponse(it) {
+      if ((it.answer || {}).type === 'choice') { var c = document.querySelector('input[name="tu-ans"]:checked'); return c ? c.value : ''; }
+      var el = document.getElementById('os-f-tu-ans'); return el ? el.value.trim() : '';
+    }
+    function readConf() { var c = document.querySelector('input[name="tu-conf"]:checked'); return c ? +c.value : 0; }
+
+    // ---------- practice (adaptive with the engine; local generators otherwise) ----------
+    function skillsList() {
+      var e = engine('tutor.skills', {});
+      if (!e.missing && e.st.data) return e.st.data;
+      return TSok() ? TS.skills : [];
+    }
+    function practiceView(mode) {
+      var S = OS.state.tuS && OS.state.tuS.mode === mode ? OS.state.tuS : null, eng = engine('tutor.home', {});
+      if (eng.st.data == null && !eng.missing && !eng.st.error) return OS.ui.skeleton(3);
+      var local = eng.missing;
+      if (mode === 'review' && local) return missing('tutor.next', '<p>Spaced review needs the saved learner model (FSRS schedule). Practice and Exam already work on this page.</p>');
+      if (local && !TSok()) return missing('tutor.next', '<p>Local practice also needs codex2\'s STA301 generators (TS) on the page; they arrive with the same release.</p>');
+      var skills = skillsList(), sel = OS.state.tuSkill || '', diff = OS.state.tuDiff || 2;
+      var head = (local ? localNote() : '') + '<div class="os-row" style="margin-bottom:10px"><label class="os-form" style="display:flex;gap:6px;align-items:center">Skill <select id="os-f-tu-skill" onchange="TU.setSkill(this.value)">' +
+        '<option value="">' + (local ? 'Mixed (exam-weighted)' : 'Let the tutor choose (adaptive)') + '</option>' + skills.map(function (s) {
+          return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + (s.pL != null ? ' · ' + Math.round(s.pL * 100) + '%' : '') + '</option>'; }).join('') + '</select></label>' +
+        (local ? '<label class="os-form" style="display:flex;gap:6px;align-items:center">Difficulty <select id="os-f-tu-diff" onchange="TU.setDiff(this.value)">' + [1, 2, 3, 4, 5].map(function (d) { return '<option' + (d === diff ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select></label>' : '') +
+        (S && S.session ? '<span class="dim">This session: ' + S.session.correct + ' / ' + S.session.n + ' correct</span>' : '') + '</div>';
+      if (!S || !S.item) return head + '<div class="card"><p>' + (mode === 'review' ? 'Due reviews come first, then the items you are most likely to forget.' : 'Problems are chosen to keep your success rate around 70–85% (desirable difficulty) and interleave related skills.') +
+        '</p><button class="os-btn primary" onclick="TU.start(\'' + mode + '\')">' + (mode === 'review' ? 'Start review' : 'Start practice') + '</button>' + (S && S.error ? '<div class="os-err">' + esc(S.error) + '</div>' : '') + '</div>';
+      return head + (S.reason ? '<p class="dim" style="font-size:12px">Why this problem: ' + esc(S.reason) + (S.predictedSuccess != null ? ' · predicted success ' + Math.round(S.predictedSuccess * 100) + '%' : '') + '</p>' : '') + itemHtml(S, { skip: true });
+    }
+    // exam-weighted random skill for local mode
+    function pickSkill() {
+      var sk = TS.skills, tot = sk.reduce(function (t, s) { return t + (s.examWeight || 0.05); }, 0), r = Math.random() * tot;
+      for (var i = 0; i < sk.length; i++) { r -= sk[i].examWeight || 0.05; if (r <= 0) return sk[i].id; }
+      return sk[sk.length - 1].id;
+    }
+    function localItem(skillId, diff) {
+      var seed = rand(), sid = skillId || pickSkill(), it = TS.generate(sid, seed, diff || 2);
+      it.id = it.id || sid + ':' + seed + ':' + (diff || 2); it.skillIds = it.skillIds || [sid]; it.seed = seed; it.difficulty = diff || 2; it.source = it.source || 'generator';
+      return it;
+    }
+
+    // ---------- learn: worked example -> faded example -> independent problem ----------
+    function learnView() {
+      var e = engine('tutor.lesson', { skillId: OS.state.tuSkill || '' });
+      var local = e.missing || !OS.state.tuSkill;
+      if (!local) return OS.ui.view(e.st, function (L) {
+        return (L.sections || []).map(function (s) {
+          return '<div class="card" style="margin-bottom:12px"><div class="tu-label">' + esc(s.kind) + '</div>' + (s.title ? '<h3 class="label">' + esc(s.title) + '</h3>' : '') + '<div class="tu-stem">' + esc(s.text || '') + '</div>' +
+            (s.graph ? TV.render(s.graph) : '') + (s.item ? '<p><a href="#/os/tutor/practice" onclick="TU.setSkill(\'' + esc(OS.state.tuSkill) + '\')">Try one like it in Practice</a></p>' : '') + '</div>';
+        }).join('') || OS.ui.empty('No lesson for this skill yet.');
+      });
+      if (!TSok()) return missing('tutor.lesson');
+      var skills = TS.skills, sel = OS.state.tuSkill || (skills[0] && skills[0].id), L = OS.state.tuLesson;
+      if (!L || L.skill !== sel) L = OS.state.tuLesson = { skill: sel, worked: localItem(sel, 2), faded: localItem(sel, 2), stage: 0 };
+      var sk = skills.filter(function (s) { return s.id === sel; })[0] || {};
+      var head = localNote() + '<label class="os-form" style="display:flex;gap:6px;align-items:center;margin-bottom:10px">Skill <select id="os-f-tu-lskill" onchange="TU.setSkill(this.value);OS.state.tuLesson=null;OS.rerender()">' +
+        skills.map(function (s) { return '<option value="' + esc(s.id) + '"' + (s.id === sel ? ' selected' : '') + '>' + esc(s.name) + '</option>'; }).join('') + '</select></label>' +
+        (sk.description ? '<div class="card" style="margin-bottom:12px"><div class="tu-label">Idea</div><p>' + esc(sk.description) + '</p></div>' : '');
+      var w = L.worked, worked = '<div class="card" style="margin-bottom:12px"><div class="tu-label">1 · Worked example (read every step)</div><div class="tu-stem">' + esc(w.stem) + '</div>' + givens(w.givens) +
+        (w.graph ? TV.render(w.graph) : '') + '<div class="tu-steps"><ol>' + (w.steps || []).map(function (s) { return '<li>' + esc(s.prompt) + ' → <b>' + esc(answerText(s.answer)) + '</b><div class="dim">' + esc(s.explanation || '') + '</div></li>'; }).join('') +
+        '</ol></div><p>Answer: <b>' + esc(answerText(w.answer)) + '</b></p>' + (L.stage === 0 ? '<button class="os-btn primary" onclick="OS.state.tuLesson.stage=1;OS.rerender()">I followed it: next</button>' : '') + '</div>';
+      if (L.stage === 0) return head + worked;
+      var f = L.faded, n = (f.steps || []).length, shown = Math.max(0, n - 1);
+      var faded = '<div class="card" style="margin-bottom:12px"><div class="tu-label">2 · Faded example (the last step is yours)</div><div class="tu-stem">' + esc(f.stem) + '</div>' + givens(f.givens) +
+        '<div class="tu-steps"><ol>' + (f.steps || []).map(function (s, i) {
+          if (i < shown) return '<li>' + esc(s.prompt) + ' → <b>' + esc(answerText(s.answer)) + '</b></li>';
+          var r = (L.fadeResult || {});
+          return '<li>' + esc(s.prompt) + ' <input id="os-f-tu-fade" style="width:120px" inputmode="decimal" value="' + esc(r.value || '') + '"> <button class="os-btn" onclick="TU.checkFade()">Check</button> ' +
+            (r.value != null ? (r.ok ? '<span class="tu-ok">✓ ' + esc(answerText(s.answer)) + '</span>' : '<span class="tu-bad">✗ ' + esc(r.msg) + '</span>') : '') + '</li>';
+        }).join('') + '</ol></div>' + (L.stage === 1 && L.fadeResult && L.fadeResult.ok ? '<button class="os-btn primary" onclick="OS.state.tuLesson.stage=2;TU.startWith(\'learn\')">Now one on your own</button>' : '') + '</div>';
+      if (L.stage === 1) return head + worked + faded;
+      var S = OS.state.tuS && OS.state.tuS.mode === 'learn' ? OS.state.tuS : null;
+      return head + faded + '<div class="tu-label" style="margin:6px 0">3 · Independent problem</div>' + (S && S.item ? itemHtml(S, {}) : '');
+    }
+
+    // ---------- exam simulator ----------
+    function examView() {
+      var X = OS.state.tuExam, eng = engine('tutor.home', {});
+      var local = eng.missing;
+      if (local && !TSok()) return missing('tutor.examStart');
+      if (!X) return (local ? localNote() : '') + '<div class="card os-form" style="max-width:420px"><p>Timed, mixed and weighted like the exam. Answers are graded at the end with item-level analysis.</p>' +
+        '<label>Questions<select id="os-f-tu-exn"><option>10</option><option selected>20</option><option>30</option></select></label>' +
+        '<label>Minutes<select id="os-f-tu-exm"><option>15</option><option selected>40</option><option>75</option></select></label>' +
+        '<button class="os-btn primary" onclick="TU.examStart(this)">Start exam</button></div>';
+      if (X.graded) {
+        var by = {};
+        X.items.forEach(function (q, i) { var s = q.skillIds && q.skillIds[0] || '?', r = X.results[i]; by[s] = by[s] || { n: 0, ok: 0 }; by[s].n++; if (r.correct) by[s].ok++; });
+        var conf = X.results.filter(function (r) { return r.conf; }), meanConf = conf.length ? conf.reduce(function (t, r) { return t + (r.conf - 1) / 4; }, 0) / conf.length : null;
+        var acc = X.results.filter(function (r) { return r.correct; }).length / X.items.length;
+        return '<div class="card"><h3 class="label">Score: ' + Math.round(acc * 100) + '% (' + X.results.filter(function (r) { return r.correct; }).length + ' / ' + X.items.length + ')</h3>' +
+          (meanConf != null ? '<p class="dim">Average confidence ' + Math.round(meanConf * 100) + '% vs accuracy ' + Math.round(acc * 100) + '%: ' + (meanConf - acc > 0.1 ? 'overconfident' : acc - meanConf > 0.1 ? 'underconfident' : 'well calibrated') + '.</p>' : '') +
+          OS.ui.table('tu-exam-skill', Object.keys(by).map(function (k) { return { skill: k, n: by[k].n, ok: by[k].ok, pct: by[k].ok / by[k].n }; }), [
+            { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Correct' }, { key: 'n', label: 'Questions' }, { key: 'pct', label: 'Accuracy', fmt: function (v) { return Math.round(v * 100) + '%'; } }], { search: false, sort: 'pct' }) +
+          '<h3 class="label" style="margin-top:14px">Item analysis</h3>' + OS.ui.table('tu-exam-items', X.items.map(function (q, i) {
+            var r = X.results[i]; return { n: i + 1, skill: q.skillIds && q.skillIds[0], ok: r.correct, yours: r.response, right: answerText(q.answer), conf: r.conf, mis: r.misconception || '' };
+          }), [{ key: 'n', label: '#' }, { key: 'skill', label: 'Skill' }, { key: 'ok', label: 'Result', fmt: function (v) { return v ? '<span class="tu-ok">✓</span>' : '<span class="tu-bad">✗</span>'; } },
+            { key: 'yours', label: 'Your answer' }, { key: 'right', label: 'Correct answer' }, { key: 'conf', label: 'Confidence' }, { key: 'mis', label: 'Likely misconception' }], { search: false }) +
+          '<div class="os-row" style="margin-top:10px"><button class="os-btn primary" onclick="OS.state.tuExam=null;OS.rerender()">New exam</button></div></div>';
+      }
+      var q = X.items[X.i], S = { item: q, phase: 'answer', hints: [], response: X.responses[X.i], conf: X.confs[X.i] };
+      return '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><b>Question ' + (X.i + 1) + ' of ' + X.items.length + '</b><span class="tu-timer" id="tu-timer" aria-live="off"></span></div>' +
+        itemHtml(S).replace(/<button class="os-btn" onclick="TU\.hint\(\)">[^<]*<\/button>|<button class="os-btn" onclick="TU\.toggleSteps\(\)">[^<]*<\/button>/g, '').replace('TU.submit()', 'TU.examAnswer()').replace('Check answer', X.i < X.items.length - 1 ? 'Save and next' : 'Save') +
+        '<div class="os-row" style="margin-top:10px">' + (X.i > 0 ? '<button class="os-btn" onclick="TU.examGo(-1)">Previous</button>' : '') + '<button class="os-btn danger" onclick="TU.examGrade()">Finish and grade</button></div>';
+    }
+
+    // ---------- AI-backed pages (engine only) ----------
+    function askView() {
+      var e = engine('tutor.topics', {});
+      if (e.missing) return missing('tutor.ask', '<p>The Socratic tutor answers from your material and cites the passages it used.</p>');
+      var A = OS.state.tuAsk;
+      return '<div class="card os-form"><label>Ask the tutor<textarea id="os-f-tu-q" rows="3" placeholder="Why does the t distribution have fatter tails than z?">' + esc(OS.state.tuAskQ || '') + '</textarea></label>' +
+        '<div class="os-row"><button class="os-btn primary" onclick="TU.ask(this)">Ask</button></div>' +
+        (A ? A.loading ? OS.ui.skeleton(3) : A.setup ? '<p>' + esc(A.setup) + '</p>' : A.error ? '<div class="os-err">' + esc(A.error) + '</div>' :
+          '<span class="tu-label">AI-generated answer</span><div class="tu-stem">' + esc(A.answer) + '</div>' + (A.citations || []).map(function (c) { return '<div class="tu-hint">' + esc(c.text) + '</div>'; }).join('') : '') + '</div>';
+    }
+    function explainView() {
+      var e = engine('tutor.skills', {});
+      if (e.missing) return missing('tutor.explainBack', '<p>Explain a concept in your own words; the tutor grades it against a rubric (Feynman check).</p>');
+      var X = OS.state.tuExplain, skills = e.st.data || [];
+      return '<div class="card os-form"><label>Concept<select id="os-f-tu-exs">' + skills.map(function (s) { return '<option value="' + esc(s.id) + '">' + esc(s.name) + '</option>'; }).join('') + '</select></label>' +
+        '<label>Explain it as if to a classmate<textarea id="os-f-tu-ext" rows="5"></textarea></label><div class="os-row"><button class="os-btn primary" onclick="TU.explain(this)">Grade my explanation</button></div>' +
+        (X ? X.setup ? '<p>' + esc(X.setup) + '</p>' : X.error ? '<div class="os-err">' + esc(X.error) + '</div>' : '<h3 class="label">Score ' + esc(X.score) + '</h3>' + (X.rubric || []).map(function (r) {
+          return '<div>' + (r.met ? '<span class="tu-ok">✓</span> ' : '<span class="tu-bad">✗</span> ') + esc(r.point) + '</div>'; }).join('') + '<p>' + esc(X.feedback || '') + '</p>' : '') + '</div>';
+    }
+    function analyticsView() {
+      var e = engine('tutor.analytics', {});
+      if (e.missing) return missing('tutor.analytics', '<p>Mastery map, retention forecast, calibration, time per skill, error taxonomy and exam readiness with an uncertainty band, all computed from your saved attempts.</p>');
+      return OS.ui.view(e.st, function (A) {
+        var r = A.readiness;
+        return '<div class="os-grid"><div class="card"><h3 class="label">Exam readiness</h3>' + (r ? '<p style="font-size:28px;font-weight:600">' + Math.round(r.p * 100) + '%</p><p class="dim">likely range ' + Math.round(r.lo * 100) + '–' + Math.round(r.hi * 100) + '% · ' + esc(r.basis || '') + '</p>' : OS.ui.empty('Not enough attempts yet.')) + '</div>' +
+          '<div class="card"><h3 class="label">Mastery by skill</h3>' + OS.ui.table('tu-mastery', A.mastery || [], [{ key: 'skillId', label: 'Skill' }, { key: 'pL', label: 'Mastery', fmt: function (v) { return Math.round(v * 100) + '%'; } }], { search: false, sort: 'pL' }) + '</div>' +
+          '<div class="card"><h3 class="label">Calibration</h3>' + OS.ui.table('tu-cal', A.calibration || [], [{ key: 'bin', label: 'Confidence' }, { key: 'n', label: 'Answers' }, { key: 'meanConf', label: 'Said', fmt: function (v) { return Math.round(v * 100) + '%'; } },
+            { key: 'observed', label: 'Actually right', fmt: function (v) { return Math.round(v * 100) + '%'; } }], { search: false }) + '</div>' +
+          '<div class="card"><h3 class="label">Most common errors</h3>' + OS.ui.table('tu-err', A.errors || [], [{ key: 'code', label: 'Misconception' }, { key: 'n', label: 'Times' }, { key: 'example', label: 'Example' }], { search: false, sort: 'n' }) + '</div></div>';
+      });
+    }
+    function materialView() {
+      var e = engine('tutor.topics', {});
+      if (e.missing) return missing('tutor.materialAdd', '<p>Paste notes or a chapter: the tutor splits it into passages, extracts the concepts and writes questions that cite the passage.</p>');
+      return OS.ui.view(e.st, function (topics) {
+        return '<div class="os-grid"><div class="card">' + OS.ui.form('tu-mat', [{ name: 'title', label: 'Title', required: true }, { name: 'text', label: 'Text (paste)', type: 'textarea', required: true }], 'Add material', 'TU.addMaterial()') + '</div>' +
+          '<div class="card"><h3 class="label">Topics</h3>' + (topics.length ? topics.map(function (t) { return '<div>' + esc(t.title) + '</div>'; }).join('') : OS.ui.empty('No topics yet.')) +
+          '<div class="os-form" style="margin-top:10px"><label>New topic (the AI builds a concept map)<input id="os-f-tu-topic"></label><button class="os-btn" onclick="TU.topic(this)">Create topic</button></div></div></div>';
+      });
+    }
+    function homeView() {
+      var e = engine('tutor.home', {});
+      var links = '<div class="os-grid"><a class="card" href="#/os/tutor/practice"><h3 class="label">Practice</h3><p>Adaptive problems with hints, step checking and worked solutions.</p></a>' +
+        '<a class="card" href="#/os/tutor/exam"><h3 class="label">Exam simulator</h3><p>Timed, mixed, exam-weighted, graded with item analysis.</p></a>' +
+        '<a class="card" href="#/os/tutor/lab"><h3 class="label">Graph lab</h3><p>Move μ, σ, n, df, α and watch probabilities, intervals, tests and power change.</p></a>' +
+        '<a class="card" href="#/os/tutor/formulas"><h3 class="label">Formula sheet</h3><p>Every STA301 formula on one page, with when to use it.</p></a></div>';
+      if (e.missing) return missing('tutor.home', '<p>Until then: ' + (TSok() ? 'practice, learn and the exam simulator run on this page with exact STA301 generators; ' : '') + 'the graph lab, z/t/χ²/F tables and the formula sheet work now.</p>') + links;
+      return OS.ui.view(e.st, function (h) {
+        var r = h.readiness;
+        return '<div class="os-grid">' + (h.exam ? '<div class="card"><h3 class="label">Next exam</h3><b>' + esc(h.exam.title) + '</b><p class="dim">' + esc(TW_WHEN(h.exam.at)) + ' · in ' + Math.max(0, Math.ceil((h.exam.at - Date.now()) / 86400000)) + ' days</p></div>' : '') +
+          '<div class="card"><h3 class="label">Readiness</h3>' + (r ? '<p style="font-size:26px;font-weight:600">' + Math.round(r.p * 100) + '%</p><p class="dim">' + Math.round(r.lo * 100) + '–' + Math.round(r.hi * 100) + '% · ' + esc(r.basis || '') + '</p>' : OS.ui.empty('Answer a few problems first.')) + '</div>' +
+          '<div class="card"><h3 class="label">Due for review</h3><p style="font-size:26px;font-weight:600">' + esc(h.dueCount || 0) + '</p><a class="os-btn" href="#/os/tutor/review">Review now</a></div></div>' + links;
+      });
+    }
+    function formulasView() {
+      var F = [
+        ['Describing data', [['Mean', 'x̄ = Σx / n'], ['Standard deviation', 's = √( Σ(x − x̄)² / (n − 1) )'], ['z-score', 'z = (x − μ) / σ'], ['IQR · outliers', 'IQR = Q3 − Q1; outlier if < Q1 − 1.5·IQR or > Q3 + 1.5·IQR']]],
+        ['Probability', [['Complement', 'P(Aᶜ) = 1 − P(A)'], ['Addition', 'P(A or B) = P(A) + P(B) − P(A and B)'], ['Conditional', 'P(A | B) = P(A and B) / P(B)'], ['Independent', 'P(A and B) = P(A)·P(B)'],
+          ['Bayes', 'P(A | B) = P(B | A)·P(A) / P(B)']]],
+        ['Binomial (n trials, success p)', [['P(X = k)', 'C(n, k)·pᵏ·(1 − p)ⁿ⁻ᵏ'], ['Mean · SD', 'μ = np, σ = √(np(1 − p))'], ['Normal approx.', 'if np ≥ 10 and n(1 − p) ≥ 10; use ±0.5 continuity correction']]],
+        ['Sampling distributions', [['x̄', 'mean μ, SE = σ / √n (normal if population normal or n ≥ 30)'], ['p̂', 'mean p, SE = √(p(1 − p) / n) (normal if np ≥ 10, n(1 − p) ≥ 10)']]],
+        ['Confidence intervals', [['General', 'estimate ± critical value × SE'], ['Mean, σ known', 'x̄ ± z*·σ/√n'], ['Mean, σ unknown', 'x̄ ± t*·s/√n, df = n − 1'], ['Proportion', 'p̂ ± z*·√(p̂(1 − p̂)/n)'],
+          ['Sample size (mean)', 'n = (z*·σ / E)²'], ['Sample size (prop.)', 'n = (z*/E)²·p*(1 − p*)'], ['z*', '90%: 1.645 · 95%: 1.960 · 99%: 2.576']]],
+        ['Hypothesis tests', [['Statistic', '(estimate − null value) / SE'], ['One mean', 't = (x̄ − μ₀) / (s/√n), df = n − 1'], ['One proportion', 'z = (p̂ − p₀) / √(p₀(1 − p₀)/n)'],
+          ['Two means', 't = (x̄₁ − x̄₂) / √(s₁²/n₁ + s₂²/n₂), df = min(n₁, n₂) − 1 (conservative)'], ['Paired', 't = d̄ / (s_d/√n), df = n − 1'],
+          ['Two proportions', 'z = (p̂₁ − p̂₂) / √(p̂(1 − p̂)(1/n₁ + 1/n₂)), p̂ pooled'], ['Decision', 'reject H₀ if p-value ≤ α'], ['Errors', 'Type I = reject a true H₀ (prob. α); Type II = keep a false H₀ (prob. β); power = 1 − β']]],
+        ['Chi-square', [['Statistic', 'χ² = Σ (O − E)² / E'], ['Goodness of fit', 'E = n·pᵢ, df = k − 1'], ['Independence', 'E = (row total × column total) / grand total, df = (r − 1)(c − 1)'], ['Condition', 'all expected counts ≥ 5']]],
+        ['Regression', [['Slope', 'b₁ = r · s_y / s_x'], ['Intercept', 'b₀ = ȳ − b₁·x̄'], ['Prediction', 'ŷ = b₀ + b₁x'], ['Residual', 'e = y − ŷ'], ['r²', 'share of the variation in y explained by x']]],
+        ['One-way ANOVA', [['F', 'F = MSG / MSE'], ['df', 'groups: k − 1; error: N − k'], ['H₀', 'all group means are equal']]]];
+      return '<div class="tu-formula">' + F.map(function (sec) {
+        return '<div class="card"><h3 class="label">' + esc(sec[0]) + '</h3><dl>' + sec[1].map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('') + '</dl></div>';
+      }).join('') + '</div><p class="dim" style="font-size:12px;margin-top:10px">Critical values for any df and α: Graph lab › tables.</p>';
+    }
+
+    // ---------- actions ----------
+    var TU = window.TU = {
+      setSkill: function (v) { OS.state.tuSkill = v; },
+      setDiff: function (v) { OS.state.tuDiff = +v; },
+      // the engine picks the next item (adaptive, scheduled); without it, a local generator item
+      start: function (mode) { OS.state.tuS = { mode: mode, session: (OS.state.tuS && OS.state.tuS.session) || { n: 0, correct: 0 } }; TU.next(); },
+      startWith: function (mode) { OS.state.tuS = { mode: mode, session: { n: 0, correct: 0 } }; TU.next(); },
+      next: function () {
+        var S = OS.state.tuS || { mode: 'practice', session: { n: 0, correct: 0 } }, mode = S.mode;
+        OS.state.tuS = { mode: mode, session: S.session, loading: true };
+        OS.call('tutor.next', { mode: mode === 'learn' ? 'practice' : mode, skillId: OS.state.tuSkill || undefined }).then(function (r) {
+          OS.state.tuS = { mode: mode, session: S.session, item: r.item, reason: r.reason, predictedSuccess: r.predictedSuccess, phase: 'answer', hints: [], started: Date.now(), engine: true };
+          paint();
+        }).catch(function (e) {
+          if (ENGINE_MISSING.test(String(e && e.message || e)) && TSok()) {
+            var diff = mode === 'learn' ? 2 : OS.state.tuDiff || 2;
+            OS.state.tuS = { mode: mode, session: S.session, item: localItem(OS.state.tuSkill || (mode === 'learn' && OS.state.tuLesson && OS.state.tuLesson.skill), diff), phase: 'answer', hints: [], started: Date.now(), engine: false };
+          } else OS.state.tuS = { mode: mode, session: S.session, error: String(e && e.message || e) };
+          paint();
+        });
+      },
+      hint: function () {
+        var S = OS.state.tuS, lvl = (S.hints || []).length + 1;
+        S.response = readResponse(S.item); S.conf = readConf();
+        if (S.engine) return OS.call('tutor.hint', { itemId: itemId(S.item), level: lvl }).then(function (h) { S.hints.push(h.text); paint(); }).catch(function (e) { S.hints.push('Hint unavailable: ' + (e.message || e)); paint(); });
+        S.hints.push(localHint(S.item, lvl)); paint();
+      },
+      toggleSteps: function () { var S = OS.state.tuS; S.response = readResponse(S.item); S.conf = readConf(); S.stepMode = !S.stepMode; paint(); },
+      checkStep: function (i) {
+        var S = OS.state.tuS, st = S.item.steps[i], el = document.getElementById('os-f-tu-step-' + i), v = el ? el.value.trim() : '';
+        var r = check({ answer: st.answer, misconceptions: [] }, v);
+        S.stepResults = S.stepResults || {}; S.stepResults[i] = { value: v, ok: r.correct, msg: r.correct ? '' : 'try again' + (st.explanation ? ': ' + st.explanation : '') };
+        S.response = readResponse(S.item); S.conf = readConf(); paint();
+      },
+      checkFade: function () {
+        var L = OS.state.tuLesson, st = L.faded.steps[L.faded.steps.length - 1], el = document.getElementById('os-f-tu-fade'), v = el ? el.value.trim() : '';
+        var r = check({ answer: st.answer, misconceptions: [] }, v);
+        L.fadeResult = { value: v, ok: r.correct, msg: r.correct ? '' : 'not yet' + (st.explanation ? ': ' + st.explanation : '') };
+        paint();
+      },
+      submit: function () {
+        var S = OS.state.tuS, resp = readResponse(S.item), conf = readConf();
+        S.response = resp; S.conf = conf;
+        if (!resp) { alert('Enter an answer first.'); return; }
+        if (!conf) { alert('Pick how sure you are first.'); return; }
+        var ms = Date.now() - (S.started || Date.now()), done = function (R) {
+          S.result = R; S.phase = 'feedback'; S.session.n++; if (R.correct) S.session.correct++; paint();
+        };
+        if (S.engine) return OS.call('tutor.attempt', { itemId: itemId(S.item), response: resp, confidence: conf, ms: ms, hintsUsed: (S.hints || []).length,
+          stepResponses: S.stepResults ? Object.keys(S.stepResults).map(function (k) { return { step: +k, value: S.stepResults[k].value, correct: S.stepResults[k].ok }; }) : undefined })
+          .then(function (R) { S.attemptId = R.attemptId; done(R); }).catch(function (e) { done(Object.assign(check(S.item, resp), { feedback: 'Checked here; the engine did not save it: ' + (e.message || e) })); });
+        done(check(S.item, resp));
+      },
+      // exam
+      examStart: function (btn) {
+        var n = +document.getElementById('os-f-tu-exn').value, m = +document.getElementById('os-f-tu-exm').value;
+        OS.act(btn, function () {
+          return OS.call('tutor.examStart', { count: n, minutes: m }).then(function (r) { TU.examInit(r.items, r.endsAt, r.examId); }).catch(function (e) {
+            if (!ENGINE_MISSING.test(String(e && e.message || e)) || !TSok()) throw e;
+            var items = [];
+            for (var i = 0; i < n; i++) items.push(localItem(pickSkill(), 2 + Math.floor(Math.random() * 3)));
+            TU.examInit(items, Date.now() + m * 60000, null);
+          });
+        });
+      },
+      examInit: function (items, endsAt, examId) {
+        OS.state.tuExam = { items: items, i: 0, responses: [], confs: [], times: [], endsAt: endsAt, examId: examId, shownAt: Date.now() };
+        clearInterval(TU.timer);
+        TU.timer = setInterval(function () {
+          var X = OS.state.tuExam, el = document.getElementById('tu-timer');
+          if (!X || X.graded) { clearInterval(TU.timer); return; }
+          var left = Math.max(0, X.endsAt - Date.now());
+          if (el) el.textContent = Math.floor(left / 60000) + ':' + ('0' + Math.floor(left / 1000) % 60).slice(-2) + ' left';
+          if (!left) TU.examGrade();
+        }, 1000);
+        paint();
+      },
+      examSave: function () {
+        var X = OS.state.tuExam, q = X.items[X.i];
+        X.responses[X.i] = readResponse(q); X.confs[X.i] = readConf(); X.times[X.i] = (X.times[X.i] || 0) + Date.now() - X.shownAt; X.shownAt = Date.now();
+      },
+      examAnswer: function () { var X = OS.state.tuExam; TU.examSave(); if (X.i < X.items.length - 1) X.i++; paint(); },
+      examGo: function (d) { var X = OS.state.tuExam; TU.examSave(); X.i = Math.max(0, Math.min(X.items.length - 1, X.i + d)); paint(); },
+      examGrade: function () {
+        var X = OS.state.tuExam;
+        if (!X || X.graded) return;
+        if (document.getElementById('tu-timer')) TU.examSave();
+        clearInterval(TU.timer);
+        var local = function () {
+          X.results = X.items.map(function (q, i) { var r = check(q, X.responses[i] || ''); r.response = X.responses[i] || ''; r.conf = X.confs[i] || 0; return r; });
+          X.graded = true; paint();
+        };
+        if (!X.examId) return local();
+        OS.call('tutor.examSubmit', { examId: X.examId, responses: X.items.map(function (q, i) { return { itemId: itemId(q), response: X.responses[i] || '', confidence: X.confs[i] || 0, ms: X.times[i] || 0 }; }) })
+          .then(function (r) { X.results = (r.items || []).map(function (x, i) { return { correct: x.correct, misconception: x.misconception, response: X.responses[i] || '', conf: X.confs[i] || 0 }; }); X.graded = true; paint(); })
+          .catch(local);
+      },
+      ask: function (btn) {
+        var q = document.getElementById('os-f-tu-q').value.trim();
+        if (!q) return;
+        OS.state.tuAskQ = q; OS.state.tuAsk = { loading: true }; paint();
+        OS.call('tutor.ask', { question: q }).then(function (r) { OS.state.tuAsk = r; paint(); }).catch(function (e) { OS.state.tuAsk = { error: String(e.message || e) }; paint(); });
+      },
+      explain: function (btn) {
+        var s = document.getElementById('os-f-tu-exs').value, t = document.getElementById('os-f-tu-ext').value.trim();
+        if (!t) return;
+        OS.act(btn, function () { return OS.call('tutor.explainBack', { skillId: s, text: t }).then(function (r) { OS.state.tuExplain = r; }); });
+      },
+      addMaterial: function () {
+        var v = OS.ui.read('tu-mat'), f = document.getElementById('tu-mat');
+        OS.act(f.querySelector('button[type=submit]'), function () { return OS.call('tutor.materialAdd', v).then(function () { OS.invalidate('tutor.'); }); });
+      },
+      topic: function (btn) {
+        var t = document.getElementById('os-f-tu-topic').value.trim();
+        if (!t) return;
+        OS.act(btn, function () { return OS.call('tutor.topicCreate', { title: t }).then(function (r) { if (r && r.setup) alert(r.setup); OS.invalidate('tutor.'); }); });
+      }
+    };
+
+    OS.register({ id: 'tutor', name: 'Tutor', order: 7, render: function (sub) {
+      var body = sub === 'practice' ? practiceView('practice') : sub === 'review' ? practiceView('review') : sub === 'learn' ? learnView() : sub === 'exam' ? examView()
+        : sub === 'ask' ? askView() : sub === 'explain' ? explainView() : sub === 'lab' ? '<div id="tvl-root">' + TVL.html() + '</div>' : sub === 'formulas' ? formulasView()
+        : sub === 'analytics' ? analyticsView() : sub === 'material' ? materialView() : homeView();
+      if (OS.state.tuS && OS.state.tuS.loading && /practice|review/.test(sub)) body = OS.ui.skeleton(4);
+      return tabs(sub) + body;
+    } });
+    [['tutor.practice', 'Tutor: practice problems', 'practice', 'quiz me stats practice problems'], ['tutor.exam', 'Tutor: exam simulator', 'exam', 'exam test final sta301 timed'],
+      ['tutor.lab', 'Tutor: graph lab', 'lab', 'graph normal t chi square clt confidence interval power regression'], ['tutor.formulas', 'Tutor: formula sheet', 'formulas', 'formulas cheat sheet sta301'],
+      ['tutor.learn', 'Tutor: learn a skill', 'learn', 'teach me lesson worked example'], ['tutor.ask', 'Tutor: ask a question', 'ask', 'explain why tutor chat']
+    ].forEach(function (c) { OS.command({ id: c[0], title: c[1], group: 'Navigation', keywords: c[3], level: 'read', run: function () { location.hash = '/os/tutor/' + c[2]; } }); });
+    OS.command({ id: 'tutor.ztable', title: 'Tutor: z / t / χ² / F tables', group: 'Navigation', keywords: 'z table t table critical value lookup', level: 'read',
+      run: function () { TVL.cur = 'tables'; location.hash = '/os/tutor/lab'; } });
+  })();
 </script>
 
 <style>
