@@ -5381,6 +5381,34 @@ var TS = (function () {
           return '<h3 class="label" style="margin-top:12px">' + esc(m.title) + '</h3>' + (m.chunks || []).map(function (c) { return '<div class="tu-hint"><span class="dim">' + esc(c.id) + '</span><br>' + esc(c.text) + '</div>'; }).join('');
         }) : '') + '</div></div>';
     }
+    // P8: study blocks from now to the exam, in free calendar time, filled with the tutor's highest-gain skills; calendar writes need approval
+    function cramCard(tid) {
+      var C = OS.state.tuCram = OS.state.tuCram || { perDay: 120, len: 45, on: false, skip: {} };
+      var head = '<div class="card" style="margin-top:14px"><div class="os-row" style="justify-content:space-between"><h3 class="label" style="margin:0">Cram plan to the exam</h3>' +
+        '<span class="os-row"><label class="os-form" style="display:flex;gap:6px;align-items:center;font-size:12px">per day<select id="os-f-tu-cramday" onchange="TU.cram(\'perDay\',this.value)">' +
+        [60, 90, 120, 180, 240].map(function (m) { return '<option value="' + m + '"' + (m === C.perDay ? ' selected' : '') + '>' + m + ' min</option>'; }).join('') + '</select></label>' +
+        '<label class="os-form" style="display:flex;gap:6px;align-items:center;font-size:12px">sessions<select id="os-f-tu-cramlen" onchange="TU.cram(\'len\',this.value)">' +
+        [25, 45, 60, 90].map(function (m) { return '<option value="' + m + '"' + (m === C.len ? ' selected' : '') + '>' + m + ' min</option>'; }).join('') + '</select></label></span></div>';
+      if (!C.on) return head + '<p class="dim" style="font-size:13px">Finds your free time (8:00–22:00, around calendar events) between now and the exam and fills it with interleaved study sessions, highest expected gain first. Nothing is added to your calendar unless you approve it.</p>' +
+        '<button class="os-btn primary" onclick="OS.state.tuCram.on=true;OS.rerender()">Build my cram plan</button></div>';
+      return head + view('twin.cramPlan', { topicId: tid, maxMinutesPerDay: C.perDay, blockMinutes: C.len }, function (cp) {
+        var all = [];
+        var days = cp.days.map(function (d) {
+          if (!d.sessions.length) return '<div class="dim" style="font-size:13px;margin:6px 0">' + esc(TW_WHEN(Date.parse(d.day + 'T12:00:00Z') || d.dayStart, true)) + ': no free time</div>';
+          return '<div style="margin:8px 0"><b>' + esc(TW_WHEN(Date.parse(d.day + 'T12:00:00Z') || d.dayStart, true)) + '</b> <span class="dim" style="font-size:12px">' + d.freeMinutes + ' free min</span>' + d.sessions.map(function (x) {
+            var i = all.push(x) - 1;
+            return '<label style="display:grid;grid-template-columns:auto 1fr;gap:8px;align-items:start;font-size:13px;margin:4px 0"><input type="checkbox" style="width:auto"' + (C.skip[x.start] ? '' : ' checked') + ' onchange="TU.cramSkip(' + x.start + ',!this.checked)" aria-label="Include session ' + (i + 1) + '"> ' +
+              esc(new Date(x.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '–' + new Date(x.end).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })) + ' · ' + esc(x.names.join(', ')) + '</label>';
+          }).join('') + '</div>';
+        }).join('');
+        OS.state.tuCramList = all;
+        var chosen = all.filter(function (x) { return !C.skip[x.start]; });
+        return '<p class="dim" style="font-size:12px">' + cp.sessions + ' sessions, ' + cp.minutes + ' minutes until ' + esc(TW_WHEN(cp.examAt)) + '. ' + esc(cp.basis) + '</p>' + days +
+          (all.length ? '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.cramSchedule(this)">Add ' + chosen.length + ' study blocks to Google Calendar</button>' +
+            '<a class="os-btn" href="#/os/tutor/practice" onclick="TU.setSkill(\'\');TU.start(\'practice\')">Start the first session now</a></div>' : '') +
+          (C.msg ? '<p class="tu-hint" role="status" style="margin-top:8px">' + esc(C.msg) + '</p>' : '');
+      }) + '</div>';
+    }
     function homeView() {
       return view('tutor.catalog', {}, function (cat) {
         var tid = topic(), t = cat.topics.filter(function (x) { return x.id === tid; })[0] || cat.topics[0] || {};
@@ -5405,7 +5433,7 @@ var TS = (function () {
                   { key: 'min', label: 'Minutes', fmt: function (v) { return esc(TV.fmt(v)); } }], { search: false, onRow: function (r) { return "TU.setSkill('" + r.id + "');location.hash='/os/tutor/practice';TU.start('practice')"; } }) +
                 '<div class="os-row" style="margin-top:8px"><button class="os-btn primary" onclick="TU.setSkill(\'\');location.hash=\'/os/tutor/practice\';TU.start(\'practice\')">Start this session</button>' +
                 ((p.items || []).length > 8 ? '<button class="os-btn" onclick="OS.state.tuPlanAll=!OS.state.tuPlanAll;OS.rerender()">' + (OS.state.tuPlanAll ? 'Show top 8' : 'Show all ' + p.items.length) + '</button>' : '') + '</div>';
-            }) + '</div>';
+            }) + '</div>' + cramCard(tid);
         });
       });
     }
@@ -5542,6 +5570,20 @@ var TS = (function () {
       generate: function (btn) {
         var req = document.getElementById('os-f-tu-genreq').value.trim(), ids = OS.state.tuMat ? [OS.state.tuMat] : undefined;
         OS.act(btn, function () { return OS.call('tutor.generate', { topicId: topic(), request: req || undefined, materialIds: ids, count: 5 }).then(function (r) { OS.state.tuGen = r; }); });
+      },
+      cram: function (k, v) { var C = OS.state.tuCram; C[k] = +v; C.skip = {}; C.msg = ''; blur(); OS.rerender(); },
+      cramSkip: function (start, skip) { var C = OS.state.tuCram; if (skip) C.skip[start] = 1; else delete C.skip[start]; },
+      cramSchedule: function (btn) {
+        var C = OS.state.tuCram, list = (OS.state.tuCramList || []).filter(function (x) { return !C.skip[x.start]; }).map(function (x) {
+          return { start: x.start, end: x.end, title: 'Study: ' + x.names.join(', '), notes: 'STA301 cram session (' + x.minutes + ' min). Open Personal OS > Tutor > Practice.' };
+        });
+        if (!list.length) return alert('Tick at least one session.');
+        OS.act(btn, function () {
+          return OS.call('twin.cramSchedule', { sessions: list }).then(function (ap) {
+            C.msg = 'Approval requested (' + ap.id + '): approve it under Overview › Waiting for your approval to add ' + list.length + ' events.';
+            OS.invalidate('overview.');
+          });
+        });
       },
       setExam: function (btn) {
         var d = document.getElementById('os-f-tu-exdate').value;
