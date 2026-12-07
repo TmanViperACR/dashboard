@@ -2678,6 +2678,25 @@ var DecisionUI = (function () {
       return commit('saveDecision',values,true);
     });
   };
+  api.studyTemplate = function () {
+    modal('STA301 study-time template',[],'Open draft',function () {
+      return OS.call('decisions.sta301StudyTemplate',{}).then(function (prefill) {
+        OS.ui.close();
+        api.edit(null,prefill);
+      });
+    },'Load the Tutor’s current estimates of expected gain per study minute.');
+  };
+  api.finalResult = function () {
+    modal('Record STA301 final score',[field('score','Official final exam score (%)','number',null,true)],'Record score',function (values) {
+      return OS.call('tutor.recordFinalResult',values).then(function () {
+        OS.ui.close();
+        OS.invalidate('decisions.');
+        var hash = href('journal','sta301-final-readiness');
+        if (location.hash === hash) OS.rerender();
+        else location.hash = hash;
+      });
+    },'Use the percentage on the final exam. Saving the score resolves all daily forecasts.');
+  };
   api.finalize = function (id) {
     var row = get(id);
     if (!row) return;
@@ -2836,23 +2855,25 @@ var DecisionUI = (function () {
       table('matrix-inputs',scores,[col('name','Alternative')].concat(criteria.map(function (c,i) { return col('s'+i,c.name+' (weight '+c.weight+')'); }))) +
       OS.ui.form('dj-perturbation',[field('value','Sensitivity range (0–100%)','number',value,true)],'Recalculate','DecisionUI.sensitivity(event)') + result;
   }
-  function forecastContent(rows, decisionId) {
-    return btn('Record forecast','forecast',decisionId) + (rows.length ? rows.map(function (r) {
+  function forecastContent(rows, decisionId, managed) {
+    return (managed ? '' : btn('Record forecast','forecast',decisionId)) + (rows.length ? rows.map(function (r) {
       var attached = Object.assign({},r,{probability:percent(r.probability)});
       var resolution = r.resolution;
-      return '<details><summary>' + esc(r.event + ' · ' + attached.probability + ' · ' + (resolution ? 'Resolved' : 'Open') + (r.retrospective ? ' · Retrospective' : '')) + '</summary>' +
-        detail(attached,{id:'Forecast ID',probability:'Original probability',resolutionDate:'Scheduled resolution',criteria:'Criteria',evidence:'Initial evidence'}) +
+      return '<details><summary>' + esc((r.forecastDate ? r.forecastDate + ' · ' : '') + r.event + ' · ' + attached.probability + ' · ' + (resolution ? 'Resolved' : 'Open') + (r.retrospective ? ' · Retrospective' : '')) + '</summary>' +
+        detail(attached,{id:'Forecast ID',forecastDate:'Forecast date',probability:'Original probability',resolutionDate:'Scheduled resolution',criteria:'Criteria',evidence:'Initial evidence'}) +
         (r.marketBaseRate ? '<p>Kalshi Yes midpoint ' + esc(percent(r.marketBaseRate.probability)) + ' (bid ' + esc(percent(r.marketBaseRate.bid)) +
           ', ask ' + esc(percent(r.marketBaseRate.ask)) + ') · ' + esc(localDay(r.marketBaseRate.observedAt) + ', ' + new Date(r.marketBaseRate.observedAt).toLocaleTimeString('en-US',
             {timeZone:'America/Chicago',hour:'numeric',minute:'2-digit',timeZoneName:'short'})) +
           ' · <a target="_blank" rel="noopener noreferrer" href="https://external-api.kalshi.com/trade-api/v2/markets/' +
           encodeURIComponent(r.marketBaseRate.ticker) + '">' + esc(r.marketBaseRate.ticker + ' · ' + r.marketBaseRate.title) + '</a></p>' : '') +
         (resolution ? detail({outcome:resolution.outcome ? 'Occurred' : 'Did not occur',evidence:resolution.evidence,brier:num(resolution.brier),date:localDay(resolution.created)},
-          {outcome:'Outcome',evidence:'Resolution evidence',brier:'Brier score',date:'Recorded'}) : btn('Resolve forecast','resolve',decisionId,r.id)) + '</details>';
-    }).join('') : OS.ui.empty('Record an event, probability and resolution criteria to track forecasting accuracy.'));
+          {outcome:'Outcome',evidence:'Resolution evidence',brier:'Brier score',date:'Recorded'}) : managed ? '' : btn('Resolve forecast','resolve',decisionId,r.id)) + '</details>';
+    }).join('') : OS.ui.empty(managed ? 'No daily readiness forecasts were recorded.' : 'Record an event, probability and resolution criteria to track forecasting accuracy.'));
   }
   function journal(data,id) {
-    if (!id) return '<div class="os-row dj-spread"><h2>Decision journal</h2>' + btn('New decision','edit') + '</div>' +
+    if (!id) return '<div class="os-row dj-spread"><h2>Decision journal</h2><div class="os-row">' + btn('New decision','edit') + btn('STA301 study-time template','studyTemplate') +
+      (data.today >= '2026-12-10' && !data.decisions.some(function (row) { return row.id === 'sta301-final-readiness'; }) ?
+        btn('Record STA301 final score','finalResult') : '') + '</div></div>' +
       table('journal',data.decisions,[col('title','Decision',function (value,row) { return link(row.id,value); }),col('category','Category'),col('date','Decision date'),
         col('importance','Importance'),col('reviewDate','Review date'),col('locked','Status',function (v) { return OS.ui.badge(v ? 'Finalized' : 'Draft',v ? 'ok' : 'info'); })],
       'Record the reasoning and evidence behind a decision while it is still fresh.');
@@ -2860,15 +2881,16 @@ var DecisionUI = (function () {
     if (!row) return OS.ui.empty('Decision not found.');
     var reviews = data.reviews;
     var decisions = Object.assign({},row,{confidence:percent(row.confidence)});
-    var actions = row.locked ? btn('Record outcome review','review',id) :
+    var managed = id === 'sta301-final-readiness';
+    var actions = managed ? (!reviews.length && data.today >= row.reviewDate ? btn('Record final score','finalResult') : '') : row.locked ? btn('Record outcome review','review',id) :
       btn('Edit draft','edit',id) + btn('Analyze draft','ask',id) + btn('Finalize decision','finalize',id);
     return '<div class="os-row dj-spread"><h2>' + esc(row.title) + '</h2><div class="os-row">' + actions + '</div></div>' +
       '<div class="os-row">' + OS.ui.badge(row.locked ? 'Finalized' : 'Draft',row.locked ? 'ok' : 'info') + ' ' + esc(row.category) +
       (row.locked && row.reviewDate && !reviews.length && row.reviewDate <= data.today ? OS.ui.badge('Review due','warn') : '') + '</div>' +
       block('Original decision',detail(decisions,Object.assign({id:'Record ID',date:'Decision date',reviewDate:'Review date',importance:'Importance',confidence:'Confidence'},fields))) +
-      block('Weighted decision matrix',matrixContent(row)) + block('Forecasts',OS.ui.view(OS.load('decisions.forecasts',{id:id}),function (rows) { return forecastContent(rows,id); })) +
+      block('Weighted decision matrix',matrixContent(row)) + block('Forecasts',OS.ui.view(OS.load('decisions.forecasts',{id:id}),function (rows) { return forecastContent(rows,id,managed); })) +
       block('Outcome reviews',reviews.length ? reviews.map(function (r) {
-        return '<details><summary>' + esc(r.reviewDate + ' · Decision ' + r.decisionQuality + ' · Outcome ' + r.outcomeQuality) + '</summary>' +
+        return '<details><summary>' + esc(r.reviewDate + (r.decisionQuality ? ' · Decision ' + r.decisionQuality : '') + ' · Outcome ' + r.outcomeQuality) + '</summary>' +
           detail(r,Object.assign({id:'Review ID',expectedOccurred:'Expected outcome occurred',decisionQuality:'Decision quality',outcomeQuality:'Outcome quality',
             sameDecisionAgain:'Same choice again'},reviewFields)) + '</details>';
       }).join('') : OS.ui.empty(row.locked ? 'Record an outcome review when evidence is available.' : 'Finalize the decision to record an outcome review.'));
