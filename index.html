@@ -260,6 +260,11 @@
   .dock { view-transition-name: dock; }
   .dock a svg { transition: transform .45s var(--spring); } .dock a.on svg { transform: scale(1.12); }
 
+  /* stage picker on an application, styled like the stage pill it replaces */
+  .stage-sel { font: 600 11px/1 var(--mono); letter-spacing: .04em; padding: 6px 9px; border-radius: 99px; cursor: pointer; flex: none;
+    color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); background: color-mix(in srgb, var(--c) 10%, var(--card)); }
+  .stage-sel:focus-visible { outline: 2px solid var(--c); outline-offset: 2px; }
+  .stage-sel:disabled { opacity: .5; cursor: progress; }
   #live-dipbuy { margin-bottom: 26px; }
   .db-head { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); margin: -4px 0 14px; flex-wrap: wrap; }
   .db-head.stale { color: var(--red); }
@@ -880,7 +885,31 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       card('To-do checklist', checklist(cur.rows, 'Nothing open. Add items with area "' + cur.name + '".'), col) + '</div>';
   }
 
-  var STAGES = { applied: ['blue', 'Applied'], interview: ['amber', 'Interviewing'], offer: ['green', 'Offer'], rejected: ['red', 'Rejected'] };
+  var STAGES = { applied: ['blue', 'Applied'], interview: ['amber', 'Interviewing'], offer: ['green', 'Accepted'], rejected: ['red', 'Rejected'] };
+  // stage picker on a Gmail application: your choice is saved to the Sheet and the Gmail sync keeps it ('' = back to automatic)
+  function stagePicker(a) {
+    var opts = Object.keys(STAGES).map(function (k) { return '<option value="' + k + '"' + (k === a.stage ? ' selected' : '') + '>' + STAGES[k][1] + '</option>'; }).join('') +
+      (a.manual ? '<option value="auto">Back to automatic (' + STAGES[a.auto][1] + ')</option>' : '');
+    return '<select class="stage-sel" aria-label="Stage for ' + esc(a.title) + '" data-id="' + esc(a.id) + '" onchange="moveApp(this)">' + opts + '</select>';
+  }
+  function moveApp(el) {
+    var id = el.getAttribute('data-id'), stage = el.value === 'auto' ? '' : el.value;
+    var sec = DATA.sections.filter(function (s) { return s.kind === 'internships'; })[0];
+    var a = sec && (sec.apps || []).filter(function (x) { return x.id === id; })[0];
+    el.disabled = true;
+    var done = function () {
+      if (a) { a.manual = !!stage; a.stage = stage || a.auto; a.status = a.stage; }
+      // the item leaves this list and joins its new one: a visible change that answers the pick
+      if (document.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches) document.startViewTransition(route); else route();
+    };
+    var fail = function (err) {
+      el.disabled = false;
+      el.insertAdjacentHTML('afterend', '<div class="err">Could not save the stage: ' + esc(err && err.message || err) + '</div>');
+    };
+    if (window.google && google.script && google.script.run) return google.script.run.withSuccessHandler(done).withFailureHandler(fail).setAppStage(key, id, stage);
+    fetch(EXEC_URL, { method: 'POST', body: JSON.stringify({ key: key, action: 'appstage', id: id, stage: stage }) })
+      .then(function (r) { return r.json(); }).then(function (j) { if (j.ok) done(); else fail(new Error(j.error)); }).catch(fail);
+  }
   function internPage(s, sub) {
     var p = s.programs, apps = s.apps || [];
     var stage = function (st) { return apps.filter(function (a) { return a.stage === st; }); };
@@ -888,8 +917,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return list.length ? list.map(function (a) {
         var st = STAGES[a.stage];
         return '<div class="ev2" style="--c:' + cvar(st[0]) + '"><div class="d">' + esc(a.at ? short(a.at) : '') + '</div>' +
-          '<div class="split"><div><div class="t">' + esc(a.title) + '</div>' + (a.sub ? '<div class="s">' + esc(a.sub) + '</div>' : '') + '</div>' +
-          '<span class="pill c">' + esc(st[1]) + '</span></div></div>';
+          '<div class="split"><div><div class="t">' + esc(a.title) + '</div>' + (a.sub ? '<div class="s">' + esc(a.sub) + '</div>' : '') +
+          (a.manual ? '<div class="s">Stage set by you</div>' : '') + '</div>' +
+          (a.id ? stagePicker(a) : '<span class="pill c">' + esc(st[1]) + '</span>') + '</div></div>';
       }).join('') : empty('Nothing here yet. your AI adds these as Internships items with a status like "applied", "interview", "offer" or "rejected".');
     };
     var upcoming = s.deadlines.map(function (x) { return { title: x.title.replace(/^internships?\s*[—–-]\s*/i, ''), sub: x.sub, right: x.right }; });
@@ -907,7 +937,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       applied: ['Internships applied to', 'blue', appList(apps)],
       upcoming: ['Upcoming deadlines & events', 'orange', evCards(upcoming, 'Nothing on the calendar in the next 14 days.', 'orange', true)],
       interview: ['Interviewing', 'amber', appList(stage('interview'))],
-      offer: ['Offers', 'green', appList(stage('offer'))],
+      offer: ['Accepted', 'green', appList(stage('offer'))],
       rejected: ['Rejections', 'red', appList(stage('rejected'))],
       outreach: ['Cold emails', 'violet', rows(outRows, 'No cold emails found in Sent in the last 12 months.')],
       programs: ['Open programs (' + p.open + ')', 'cyan', p.error ? empty(p.error) : rows(p.list, 'Nothing open right now.')]
@@ -920,7 +950,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       tile('#/internships/applied', 'blue', 'briefcase', 'Internships applied to', String(apps.length), 'total', apps[0] ? 'latest: ' + apps[0].title : 'none yet', 'view all', 'ok', '', 'wide'),
       tile('#/internships/upcoming', 'orange', 'calendar', 'Upcoming deadlines', String(upcoming.length), 'next 14D', next ? next.right + ' · ' + next.title : 'nothing scheduled', upcoming.length ? 'soon' : 'clear', upcoming.length ? 'warn' : 'idle'),
       tile('#/internships/interview', 'amber', 'users', 'Interviewing', n('interview'), '', first('interview', 'none yet'), 'in progress', 'idle'),
-      tile('#/internships/offer', 'green', 'check', 'Offers', n('offer'), '', first('offer', 'none yet'), 'accepted', 'ok'),
+      tile('#/internships/offer', 'green', 'check', 'Accepted', n('offer'), '', first('offer', 'none yet'), 'accepted', 'ok'),
       tile('#/internships/rejected', 'red', 'x', 'Rejections', n('rejected'), '', first('rejected', 'none'), 'closed', 'idle'),
       tile('#/internships/outreach', 'violet', 'users', 'Cold emails', String(out.length), 'sent',
         out.length ? replied.length + ' replied (' + Math.round(replied.length / out.length * 100) + '%)' + (replied[0] ? ', latest ' + replied[0].org : '') : 'none found',
