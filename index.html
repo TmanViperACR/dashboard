@@ -1546,8 +1546,8 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       delHook: function (btn, id) { if (confirm('Delete this webhook and its secret?')) OS.act(btn, function () { return OS.call('hub.deleteWebhook', { id: id }).then(function () { OS.invalidate('hub.webhooks'); }); }); },
       readNote: function (btn, id) { OS.act(btn, function () { return OS.call('core.notificationRead', id ? { id: id } : { all: true }).then(function () { OS.invalidate('core.notifications'); }); }); },
       saveBudget: function (btn) {
-        var v = OS.ui.read('hub-budget'), d = parseFloat(v.globalDailyUsd), m = parseFloat(v.globalMonthlyUsd);
-        OS.act(btn, function () { return OS.call('core.aiBudgetSet', { globalDailyUsd: d, globalMonthlyUsd: m }).then(function () { OS.invalidate('core.aiUsage'); }); });
+        var v = OS.ui.read('hub-budget'), d = parseFloat(v.globalDailyUsd), w = v.globalWeeklyUsd === '' ? null : parseFloat(v.globalWeeklyUsd), m = parseFloat(v.globalMonthlyUsd);
+        OS.act(btn, function () { return OS.call('core.aiBudgetSet', { globalDailyUsd: d, globalWeeklyUsd: w, globalMonthlyUsd: m }).then(function () { OS.invalidate('core.aiUsage'); }); });
       },
       approve: function (btn, id, yes) { OS.act(btn, function () { return OS.call('core.approve', { id: id, approve: yes }).then(function () { OS.invalidate('core.'); }); }); },
       tick: function (btn) { OS.act(btn, function () { return OS.call('core.tick').then(function (r) { OS.invalidate('core.'); alert(r.skipped || ('Ran ' + r.ran + ' job(s) in ' + r.ms + ' ms')); }); }); },
@@ -1666,9 +1666,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         }), 'violet') + card('AI usage', OS.ui.view(ai, function (u) {
           return (u.configured ? '' : '<div class="warn" style="font-size:13px;margin-bottom:8px">AI is off until ANTHROPIC_KEY is set under Secrets.</div>') +
             OS.ui.kv({ 'Calls (all time)': u.calls, 'Spend (all time)': '$' + u.costUsd.toFixed(4), 'Today': '$' + u.spend.day.toFixed(4) + ' of $' + u.budget.globalDailyUsd,
-              'This month': '$' + u.spend.month.toFixed(4) + ' of $' + u.budget.globalMonthlyUsd, Models: u.models.fast + ' (fast) · ' + u.models.deep + ' (deep)' }) +
+              'This week (Mon-Sun)': '$' + (u.spend.week || 0).toFixed(4) + (u.budget.globalWeeklyUsd != null ? ' of $' + u.budget.globalWeeklyUsd : ' (no weekly cap)'), 'This month': '$' + u.spend.month.toFixed(4) + ' of $' + u.budget.globalMonthlyUsd, Models: u.models.fast + ' (fast) · ' + u.models.deep + ' (deep)' }) +
             '<details style="margin:8px 0"><summary class="dim">AI budget</summary><p class="dim" style="font-size:12px">AI calls stop (with a clear message) once today\'s or this month\'s spend reaches the cap.</p>' +
-            OS.ui.form('hub-budget', [{ name: 'globalDailyUsd', label: 'Daily cap ($)', type: 'number', step: '0.01', value: u.budget.globalDailyUsd }, { name: 'globalMonthlyUsd', label: 'Monthly cap ($)', type: 'number', step: '0.01', value: u.budget.globalMonthlyUsd }], 'Save caps', 'HUB.saveBudget(this.querySelector(\'button\'))') + '</details>' +
+            OS.ui.form('hub-budget', [{ name: 'globalDailyUsd', label: 'Daily cap ($)', type: 'number', step: '0.01', value: u.budget.globalDailyUsd }, { name: 'globalWeeklyUsd', label: 'Weekly cap ($, blank = none)', type: 'number', step: '0.01', value: u.budget.globalWeeklyUsd == null ? '' : u.budget.globalWeeklyUsd }, { name: 'globalMonthlyUsd', label: 'Monthly cap ($)', type: 'number', step: '0.01', value: u.budget.globalMonthlyUsd }], 'Save caps', 'HUB.saveBudget(this.querySelector(\'button\'))') + '</details>' +
             OS.ui.table('hub-ai', u.recent, [{ key: 'created', label: 'When', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'task', label: 'Task' }, { key: 'caller', label: 'Caller' }, { key: 'model', label: 'Model' },
               { key: 'ok', label: 'OK', fmt: function (v) { return OS.ui.badge(v ? 'ok' : 'failed', v ? 'ok' : 'bad'); } }, { key: 'costUsd', label: '$', fmt: function (v) { return (v || 0).toFixed(4); } }], { search: false, empty: 'No AI calls yet.' });
         }), 'violet') + '</div>';
