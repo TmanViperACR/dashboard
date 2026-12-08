@@ -1236,6 +1236,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     if (!b.days.length) return head + card('No entries yet', '<div class="muted">Download your Robinhood account activity CSV and drop it on "Import Robinhood.cmd" in the Dashboard folder.</div>') + tasksBody(s);
     var months = {};
     b.days.forEach(function (x) { (months[x.d.slice(0, 7)] = months[x.d.slice(0, 7)] || {})[x.d] = x; });
+    // Every month from the first trade through this month shows up, even with no trades yet.
+    var m0 = Object.keys(months).sort()[0];
+    for (var mc = new Date(+m0.slice(0, 4), +m0.slice(5) - 1, 1), mk; (mk = mc.getFullYear() + '-' + ('0' + (mc.getMonth() + 1)).slice(-2)) <= DATA.today.slice(0, 7); mc.setMonth(mc.getMonth() + 1)) months[mk] = months[mk] || {};
     var cal = Object.keys(months).sort().reverse().map(function (m) {
       var first = new Date(+m.slice(0, 4), +m.slice(5) - 1, 1), n = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
       var tot = Object.keys(months[m]).reduce(function (t, k) { return t + months[m][k].n; }, 0);
