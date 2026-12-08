@@ -2087,6 +2087,264 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
 </script>
 
 <style>
+  /* Agents control center (claude1, Phase II 2026-12-08). Tabs reuse .tw-tabs from ui_twin.html. */
+  .ag-rec { padding: 10px 0; border-bottom: 1px solid var(--line); display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
+  .ag-rec:last-child { border-bottom: 0; }
+  .ag-rec .t { font-weight: 600; }
+  .ag-meta { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+  .ag-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 10px; }
+  .ag-card { padding: 12px 14px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); min-width: 0; display: grid; gap: 6px; align-content: start; }
+  .ag-card h3 { margin: 0; font-size: 15px; }
+  .ag-trace { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+  .ag-trace li { display: grid; grid-template-columns: 64px 110px 1fr; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+  .ag-trace .ms { font: 11px var(--mono); color: var(--dim); } .ag-trace .st { font: 600 12px var(--mono); color: var(--muted); }
+  .ag-hours { font: 600 13px var(--mono); }
+  @media (max-width: 640px) { .ag-trace li { grid-template-columns: 1fr; gap: 0; } .ag-card .os-btn { min-height: 44px; } }
+</style>
+<script>
+  // ======================= Personal OS · Agents (Chief of Staff, specialists, plans) =======================
+  (function () {
+    var TABS = [['', 'Brief'], ['agents', 'Agents'], ['recs', 'Recommendations'], ['runs', 'Runs'], ['approvals', 'Approvals'], ['plan', 'Plan']];
+    var NAME = { chief: 'Chief of Staff', academic: 'Academic', career: 'Career', research: 'Quantitative Research', finance: 'Financial Intelligence',
+      productivity: 'Productivity', operations: 'Operations', decision: 'Decision Review' };
+    function tabs(sub) {
+      return '<div class="tw-tabs" role="tablist">' + TABS.map(function (t) {
+        return '<a role="tab" aria-selected="' + (sub === t[0]) + '" class="' + (sub === t[0] ? 'on' : '') + '" href="#/os/agents' + (t[0] ? '/' + t[0] : '') + '">' + esc(t[1]) + '</a>';
+      }).join('') + '</div>';
+    }
+    function when(ms) { return ms ? TW_WHEN(ms) : ''; }
+    function urgent(r) { return OS.ui.badge(r.urgencyLabel || 'later', r.urgencyLabel === 'urgent' ? 'bad' : r.urgencyLabel === 'soon' ? 'warn' : 'info'); }
+    function done() { OS.invalidate('agents.'); OS.invalidate('core.approvals'); OS.invalidate('overview.'); OS.rerender(); }
+    // one recommendation: what, why, the action, where it came from, how sure, and what it can't see
+    function recHtml(r, actions) {
+      var ev = (r.evidence || []).slice(0, 3).map(function (e) { return esc(e.text) + (e.at ? ' · ' + esc(when(e.at)) : ''); }).join('<br>');
+      return '<div class="ag-rec"><div class="t">' + (r.href ? '<a href="' + esc(r.href) + '">' + esc(r.title) + '</a>' : esc(r.title)) + '</div>' +
+        (r.why ? '<div>' + esc(r.why) + '</div>' : '') + (r.action ? '<div><b>Do:</b> ' + esc(r.action) + '</div>' : '') +
+        (ev ? '<div class="dim" style="font-size:12px">Evidence: ' + ev + '</div>' : '') +
+        '<div class="ag-meta">' + urgent(r) + OS.ui.badge('confidence ' + (r.confidenceLabel || ''), 'info') +
+        '<span>from ' + esc((r.agents || []).map(function (a) { return NAME[a] || a; }).join(' + ')) + ' · ' + esc(r.source || '') + '</span>' +
+        (r.goal ? '<span>goal: ' + esc(r.goal) + '</span>' : '') + '</div>' +
+        (r.limitations ? '<div class="dim" style="font-size:12px">Limits: ' + esc(r.limitations) + '</div>' : '') +
+        (actions ? '<div class="os-row">' + actions + '</div>' : '') + '</div>';
+    }
+    function recButtons(r) {
+      var k = JSON.stringify(r.key).replace(/"/g, '&quot;');
+      return r.status === 'open' ? '<button class="os-btn" onclick="AGV.setRec(this,' + k + ',\'done\')">Done</button><button class="os-btn" onclick="AGV.setRec(this,' + k + ',\'dismissed\')">Dismiss 7 days</button>'
+        : '<button class="os-btn" onclick="AGV.setRec(this,' + k + ',\'open\')">Reopen</button>';
+    }
+
+    function briefView() {
+      return OS.ui.view(OS.load('agents.executive', {}), function (x) {
+        var head = '<div class="os-row" style="margin:10px 0">' +
+          '<button class="os-btn primary" onclick="AGV.run(this,\'chief\')">Run Chief of Staff</button>' +
+          '<button class="os-btn" onclick="AGV.run(this,\'chief\',\'daily\')">Daily briefing</button>' +
+          '<button class="os-btn" onclick="AGV.run(this,\'chief\',\'weekly\')">Weekly review</button>' +
+          '<span class="dim" style="font-size:12px">' + (x.lastChiefRun ? 'Last run ' + esc(when(x.lastChiefRun.at)) + ' · ' + esc(x.lastChiefRun.status) : 'Not run yet: press Run to collect recommendations from every agent.') + '</span></div>';
+        var stats = '<div class="ag-meta" style="margin-bottom:8px">' + (x.freeTime ? '<span>' + esc(x.freeTime) + '</span>' : '') +
+          '<a href="#/os/agents/approvals">' + x.approvals + ' approval(s) pending</a>' + (x.problems ? '<span>' + x.problems + ' system problem(s)</span>' : '') + '</div>';
+        var conf = (x.conflicts || []).length ? '<div class="card"><h3 class="label">Possible conflicts</h3>' + x.conflicts.map(function (c) { return '<div class="ag-rec">' + esc(c.text) + '</div>'; }).join('') + '</div>' : '';
+        var top = '<div class="card"><h3 class="label">Today\'s priorities (' + x.top.length + ' of ' + x.total + ' open)</h3>' +
+          (x.top.length ? x.top.map(function (r) { return recHtml(r, recButtons(r)); }).join('') : OS.ui.empty('No open recommendations. Run the Chief of Staff to check every source.')) + '</div>';
+        return head + stats + conf + top + briefingList();
+      });
+    }
+    function briefingList() {
+      var st = OS.load('agents.briefings', { limit: 3 });
+      if (!st.data || !st.data.length) return '';
+      return '<div class="card"><h3 class="label">Recent briefings</h3>' + st.data.map(function (b) {
+        var w = b.week ? '<div><b>This week:</b> ' + b.week.completed.length + ' completed or cleared, ' + b.week.missed.length + ' overdue, ' + b.week.applicationsChanged +
+          ' application update(s)' + (b.week.experiments != null ? ', ' + b.week.experiments + ' experiment(s) recorded' : '') + '</div>' +
+          (b.week.completed.length ? '<div class="dim" style="font-size:12px">' + b.week.completed.slice(0, 8).map(esc).join(' · ') + '</div>' : '') : '';
+        return '<details class="ag-rec"><summary><b>' + esc(b.kind === 'weekly' ? 'Weekly review' : 'Daily briefing') + '</b> · ' + esc(when(b.at)) + '</summary>' + w +
+          (b.freeTime ? '<div>' + esc(b.freeTime) + '</div>' : '') +
+          '<ol>' + b.priorities.map(function (p) { return '<li>' + (p.href ? '<a href="' + esc(p.href) + '">' + esc(p.title) + '</a>' : esc(p.title)) + ' <span class="dim">(' + esc(p.urgency) + ')</span></li>'; }).join('') + '</ol>' +
+          (b.deadlines.length ? '<div><b>Dated items this week:</b> ' + b.deadlines.map(function (d) { return esc(d.title); }).join(' · ') + '</div>' : '') +
+          (b.ai ? '<div><b>AI interpretation</b> (each line cites its records): <ul>' + b.ai.map(function (c) { return '<li>' + esc(c.text) + ' <span class="dim">[' + esc(c.ids.join(', ')) + ']</span></li>'; }).join('') + '</ul></div>' : '') +
+          '</details>';
+      }).join('') + '</div>';
+    }
+
+    function agentsView() {
+      return OS.ui.view(OS.load('agents.list', {}), function (list) {
+        return '<p class="dim" style="font-size:13px">Each agent reads only its listed tools, stops at its limits, and can only propose external actions for your approval. ' +
+          'The Chief of Staff runs the specialists (one level, no recursion). AI summaries are optional and stay inside the daily budget.</p><div class="ag-grid">' + list.map(function (a) {
+          return '<div class="ag-card"><div class="os-row" style="justify-content:space-between"><h3>' + esc(a.name) + '</h3>' + OS.ui.badge(a.enabled ? a.health : 'disabled', !a.enabled ? '' : a.health === 'ok' ? 'ok' : a.health === 'never run' ? 'info' : 'warn') + '</div>' +
+            '<div style="font-size:13px">' + esc(a.description) + '</div>' +
+            '<div class="ag-meta"><span>' + (a.lastRun ? 'last ' + esc(when(a.lastRun.at)) + ' · ' + a.lastRun.recs + ' rec(s) · ' + a.lastRun.ms + ' ms' : 'never run') + '</span>' +
+            '<span>schedule: ' + esc(a.schedule.mode === 'off' ? (a.id === 'chief' ? 'off' : 'with the Chief') : a.schedule.mode + ' ' + a.schedule.hour + ':00') + '</span>' +
+            '<span>AI ' + (a.ai ? 'on (' + a.tier + ')' : 'off') + ' · $' + a.costToday.toFixed(3) + ' of $' + a.dailyBudgetUsd.toFixed(2) + ' today</span>' +
+            (a.pendingApprovals ? '<a href="#/os/agents/approvals">' + a.pendingApprovals + ' approval(s)</a>' : '') + '</div>' +
+            '<div class="ag-meta"><span>tools: ' + esc(a.tools.join(', ') || 'none') + '</span><span>memory: ' + esc(a.memory) + '</span></div>' +
+            '<div class="os-row"><button class="os-btn primary" onclick="AGV.run(this,\'' + esc(a.id) + '\')"' + (a.enabled ? '' : ' disabled') + '>Run now</button>' +
+            '<button class="os-btn" onclick="AGV.config(\'' + esc(a.id) + '\')">Configure</button>' +
+            '<button class="os-btn" onclick="AGV.toggle(this,\'' + esc(a.id) + '\',' + !a.enabled + ')">' + (a.enabled ? 'Disable' : 'Enable') + '</button>' +
+            (a.lastRun ? '<a class="os-btn" href="#/os/agents/runs/' + esc(a.lastRun.id) + '">Last trace</a>' : '') + '</div></div>';
+        }).join('') + '</div>';
+      });
+    }
+
+    function recsView() {
+      var f = OS.state.agRecF || 'open';
+      return '<div class="os-row" style="margin:10px 0">' + ['open', 'done', 'dismissed', 'resolved'].map(function (s) {
+        return '<button class="os-btn' + (f === s ? ' primary' : '') + '" onclick="OS.state.agRecF=\'' + s + '\';OS.rerender()">' + s + '</button>'; }).join('') + '</div>' +
+        OS.ui.view(OS.load('agents.recs', { status: f }), function (x) {
+          return '<div class="card">' + (x.items.length ? x.items.map(function (r) { return recHtml(r, recButtons(r)); }).join('') : OS.ui.empty('Nothing ' + f + '.')) + '</div>';
+        });
+    }
+
+    function runsView(id) {
+      if (id) return OS.ui.view(OS.load('agents.runDetail', { id: id }), runDetail);
+      return OS.ui.view(OS.load('agents.runs', { limit: 50 }), function (x) {
+        return OS.ui.table('agruns', x.items.map(function (r) { return Object.assign({ name: NAME[r.agent] || r.agent }, r); }), [
+          { key: 'at', label: 'When', fmt: function (v) { return esc(when(v)); } }, { key: 'name', label: 'Agent' }, { key: 'trigger', label: 'Trigger' },
+          { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(v, v === 'ok' ? 'ok' : v === 'failed' ? 'bad' : 'warn'); } },
+          { key: 'recs', label: 'Recs' }, { key: 'toolCalls', label: 'Tool calls' }, { key: 'ms', label: 'ms' }],
+          { sort: 'at', onRow: function (r) { return "location.hash='/os/agents/runs/" + r.id + "'"; }, empty: 'No runs yet.' }) +
+          (x.total > x.items.length ? '<p class="dim">' + x.items.length + ' of ' + x.total + ' runs shown.</p>' : '');
+      });
+    }
+    function runDetail(r) {
+      var trace = '<ol class="ag-trace">' + r.trace.map(function (s) { return '<li><span class="ms">+' + s.at + ' ms</span><span class="st">' + esc(s.step) + '</span><span>' + esc(s.detail) + '</span></li>'; }).join('') + '</ol>';
+      var facts = (r.facts || []).map(function (f) { return '<li>' + esc(f.text) + ' <span class="dim">[' + esc(f.ref || '') + ']</span></li>'; }).join('');
+      var mem = (r.memories || []).map(function (m) { return '<li><a href="#/os/twin/memory/' + esc(m.id) + '">' + esc(m.id) + '</a>: ' + esc(m.reason) + '</li>'; }).join('');
+      var ai = r.ai ? (r.ai.ok ? '<ul>' + r.ai.claims.map(function (c) { return '<li>' + esc(c.text) + ' <span class="dim">[' + esc(c.ids.join(', ')) + ']</span></li>'; }).join('') + '</ul>' +
+        '<p class="dim">' + esc(r.ai.model) + ' · prompt ' + esc(r.ai.promptVersion) + ' · $' + (+r.ai.costUsd || 0).toFixed(4) + (r.ai.rejectedClaims ? ' · ' + r.ai.rejectedClaims + ' uncited claim(s) dropped' : '') + '</p>'
+        : '<p class="dim">' + esc(r.ai.setup || r.ai.error) + '</p>') : '<p class="dim">AI was off for this run.</p>';
+      return '<p><a href="#/os/agents/runs">← all runs</a></p><div class="card"><h3 class="label">' + esc(NAME[r.agent] || r.agent) + ' · ' + esc(when(r.created)) + ' · ' + OS.ui.badge(r.status) + '</h3>' + trace + '</div>' +
+        (r.errors && r.errors.length ? '<div class="os-err">' + r.errors.map(esc).join('<br>') + '</div>' : '') +
+        (r.conflicts && r.conflicts.length ? '<div class="card"><h3 class="label">Conflicts</h3>' + r.conflicts.map(function (c) { return '<div>' + esc(c.text) + '</div>'; }).join('') + '</div>' : '') +
+        '<div class="card"><h3 class="label">Verified facts read (' + (r.facts || []).length + ')</h3><ul>' + (facts || '<li class="dim">none</li>') + '</ul></div>' +
+        '<div class="card"><h3 class="label">AI interpretation</h3>' + ai + '</div>' +
+        '<div class="card"><h3 class="label">Recommendations (' + r.recs.length + ')</h3>' + (r.recs.map(function (x) { return recHtml(Object.assign({ urgencyLabel: x.urgency >= 0.75 ? 'urgent' : x.urgency >= 0.5 ? 'soon' : 'later', confidenceLabel: x.confidence >= 0.85 ? 'high' : x.confidence >= 0.6 ? 'medium' : 'low' }, x)); }).join('') || OS.ui.empty('None.')) + '</div>' +
+        ((r.proposals || []).length ? '<div class="card"><h3 class="label">Proposed actions</h3>' + r.proposals.map(function (p) { return '<div>' + esc(p.status) + (p.approvalId ? ' · <a href="#/os/agents/approvals">' + esc(p.approvalId) + '</a>' : '') + '</div>'; }).join('') + '</div>' : '') +
+        '<div class="card"><h3 class="label">Memories retrieved (' + (r.memories || []).length + ')</h3><ul>' + (mem || '<li class="dim">none</li>') + '</ul></div>' +
+        ((r.children || []).length ? '<div class="card"><h3 class="label">Specialist runs</h3>' + r.children.map(function (c) { return '<a href="#/os/agents/runs/' + esc(c) + '">' + esc(c) + '</a>'; }).join(' · ') + '</div>' : '');
+    }
+
+    function approvalsView() {
+      return OS.ui.view(OS.load('agents.approvals', {}), function (list) {
+        return '<p class="dim" style="font-size:13px">Agents can only propose. Nothing below runs until you approve it; a rejected proposal is not asked again for 14 days.</p><div class="card">' +
+          (list.length ? list.map(function (a) {
+            var p = a.payload || {};
+            return '<div class="ag-rec"><div class="t">' + esc(a.summary) + '</div>' +
+              (a.kind === 'agents.draft' ? '<div class="os-pre">To: ' + esc(p.to) + '\nSubject: ' + esc(p.subject) + '\n\n' + esc(p.body) + '</div>' : '') +
+              '<div class="ag-meta">' + OS.ui.badge(a.status, a.status === 'done' ? 'ok' : a.status === 'pending' ? 'warn' : a.status === 'failed' ? 'bad' : '') + '<span>' + esc(when(a.created)) + ' · ' + esc(a.requestedBy) + '</span>' +
+              (a.result && a.result.draftId ? '<span>Gmail draft created (' + esc(a.result.draftId) + ')</span>' : '') + (a.error ? '<span class="os-err">' + esc(a.error) + '</span>' : '') + '</div>' +
+              (a.status === 'pending' ? '<div class="os-row"><button class="os-btn primary" onclick="AGV.approve(this,\'' + esc(a.id) + '\',true)">Approve</button><button class="os-btn" onclick="AGV.approve(this,\'' + esc(a.id) + '\',false)">Reject</button></div>' : '') + '</div>';
+          }).join('') : OS.ui.empty('No agent proposals yet.')) + '</div>';
+      });
+    }
+
+    function planView() {
+      var p = OS.state.agPlanArgs || { days: 7, reserve: 0.3 };
+      var goals = OS.ui.view(OS.load('agents.goals', {}), function (list) {
+        return OS.ui.table('aggoals', list, [{ key: 'outcome', label: 'Goal' }, { key: 'category', label: 'Area' }, { key: 'priority', label: 'Priority' }, { key: 'deadline', label: 'Deadline' },
+          { key: 'remainingHours', label: 'Effort left (h)' }, { key: 'minHours', label: 'Min h/wk' }, { key: 'maxHours', label: 'Max useful h/wk' }, { key: 'status', label: 'Status' },
+          { key: 'id', label: '', fmt: function (v) { return '<button class="os-btn" onclick="event.stopPropagation();AGV.delGoal(this,\'' + esc(v) + '\')">Delete</button>'; } }],
+          { sort: 'priority', empty: 'No goals yet. Add the outcomes you are splitting time between (exam prep, research, internship prep...).' });
+      });
+      var form = OS.ui.form('aggoal', [
+        { name: 'outcome', label: 'Desired outcome', required: true }, { name: 'category', label: 'Area', type: 'select', options: ['academic', 'career', 'research', 'finance', 'health', 'personal', 'other'] },
+        { name: 'priority', label: 'Priority (1-5)', type: 'number', value: 3 }, { name: 'deadline', label: 'Deadline', type: 'date' },
+        { name: 'remainingHours', label: 'Remaining effort (hours)', type: 'number', value: 10 }, { name: 'minHours', label: 'Minimum hours per week', type: 'number', value: 0 },
+        { name: 'maxHours', label: 'Maximum useful hours per week', type: 'number', value: 6, help: 'Past this, extra hours stop helping (fatigue, diminishing returns).' },
+        { name: 'evidence', label: 'Supporting evidence (optional)', type: 'textarea' }], 'Add goal', 'AGV.addGoal(this)');
+      var plan = OS.state.agPlanRun ? OS.ui.view(OS.load('agents.plan', p), planResult) : '';
+      return '<div class="card"><h3 class="label">Goals</h3>' + goals + '<details style="margin-top:10px"><summary>Add a goal</summary>' + form + '</details></div>' +
+        '<div class="card"><h3 class="label">Allocate time</h3><form class="os-form" onsubmit="event.preventDefault();AGV.plan()">' +
+        '<label>Days ahead<input id="ag-p-days" type="number" min="1" max="14" value="' + esc(p.days) + '"></label>' +
+        '<label>Hours to allocate<input id="ag-p-hours" type="number" min="0" step="0.5" value="' + esc(p.hours == null ? '' : p.hours) + '" placeholder="blank = free calendar time"></label>' +
+        '<label>Reserve for rest and overruns (0-0.9)<input id="ag-p-res" type="number" min="0" max="0.9" step="0.05" value="' + esc(p.reserve) + '"></label>' +
+        '<div class="os-row"><button class="os-btn primary" type="submit">Plan</button></div></form>' + plan + '</div>';
+    }
+    function planResult(x) {
+      var label = { equal: 'Equal split', deadline: 'Deadline first', priority: 'Priority only' };
+      return '<p><b>' + x.available + ' h</b> to allocate: ' + esc(x.basis) + '.</p><p class="dim" style="font-size:12px">Rule: ' + esc(x.rule) + '.</p>' +
+        (x.goals.length ? '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th>Goal</th><th>Hours</th><th>Why</th><th>Pace</th><th>Alternatives</th></tr></thead><tbody>' + x.goals.map(function (g) {
+          return '<tr><td>' + esc(g.outcome) + '</td><td class="ag-hours">' + g.hours + '</td><td>' + esc(g.reasons.join('; ') || 'share of the remaining time by weight ' + g.weight) + '</td><td>' + esc(g.pace || '') + '</td><td>' +
+            esc(g.alternatives.map(function (a) { return label[a.rule] + ' ' + (a.delta > 0 ? '+' : '') + a.delta + ' h'; }).join(' · ')) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' : OS.ui.empty('Add active goals first.')) +
+        (x.unallocated ? '<p>' + x.unallocated + ' h left unallocated.</p>' : '') +
+        (x.binding.length ? '<p><b>Binding constraints:</b></p><ul>' + x.binding.map(function (b) { return '<li>' + esc(b) + '</li>'; }).join('') + '</ul>' : '') +
+        '<p class="dim" style="font-size:12px">' + esc(x.uncertainty) + '</p>';
+    }
+
+    window.AGV = {
+      run: function (btn, id, briefing) {
+        OS.act(btn, function () { return OS.call('agents.run', { agentId: id, briefing: briefing || undefined }).then(function (r) { done(); if (id !== 'chief' || !briefing) location.hash = '/os/agents/runs/' + r.id; }); });
+      },
+      toggle: function (btn, id, on) { OS.act(btn, function () { return OS.call('agents.saveConfig', { id: id, enabled: on }).then(done); }); },
+      setRec: function (btn, key, status) { OS.act(btn, function () { return OS.call('agents.setRec', { key: key, status: status }).then(done); }); },
+      approve: function (btn, id, yes) {
+        if (yes && !confirm('Run this action now?')) return;
+        OS.act(btn, function () { return OS.call('core.approve', { id: id, approve: yes }).then(done); });
+      },
+      config: function (id) {
+        var a = ((OS.load('agents.list', {}).data) || []).filter(function (x) { return x.id === id; })[0];
+        if (!a) return;
+        var tools = a.toolLabels.map(function (t) { return '<label style="display:flex;gap:8px;align-items:baseline"><input type="checkbox" name="tool" value="' + esc(t.id) + '"' + (a.tools.indexOf(t.id) >= 0 ? ' checked' : '') + ' style="width:auto">' + esc(t.label) + '</label>'; }).join('');
+        OS.ui.modal('Configure ' + a.name, '<form class="os-form" id="agcfg" onsubmit="event.preventDefault();AGV.saveConfig(\'' + esc(id) + '\')">' +
+          '<p class="dim" style="font-size:13px">' + esc(a.responsibilities.join(' · ')) + '</p><fieldset><legend>Tools it may read</legend>' + tools + '</fieldset>' +
+          '<label>Schedule<select name="mode">' + ['off', 'daily', 'weekly'].map(function (m) { return '<option' + (a.schedule.mode === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label>' +
+          '<label>Hour (CT, 0-23)<input name="hour" type="number" min="0" max="23" value="' + esc(a.schedule.hour || 7) + '"></label>' +
+          '<label>Weekday for weekly (0 = Sunday)<input name="day" type="number" min="0" max="6" value="' + esc(a.schedule.day == null ? 0 : a.schedule.day) + '"></label>' +
+          '<label style="display:flex;gap:8px"><input type="checkbox" name="ai"' + (a.ai ? ' checked' : '') + ' style="width:auto">AI summary (cites records; uses your Anthropic key)</label>' +
+          '<label>Model tier<select name="tier"><option' + (a.tier === 'fast' ? ' selected' : '') + '>fast</option><option' + (a.tier === 'deep' ? ' selected' : '') + '>deep</option></select></label>' +
+          '<label>Daily AI budget ($)<input name="budget" type="number" min="0" max="20" step="0.01" value="' + esc(a.dailyBudgetUsd) + '"></label>' +
+          '<label>Max output tokens<input name="tokens" type="number" min="200" max="8000" value="' + esc(a.maxTokens) + '"></label>' +
+          '<label>Max tool calls per run<input name="calls" type="number" min="1" max="60" value="' + esc(a.maxToolCalls) + '"></label>' +
+          '<label>Max run time (seconds)<input name="secs" type="number" min="5" max="240" value="' + esc(a.maxMs / 1000) + '"></label>' +
+          '<label>Memory access<select name="memory">' + ['none', 'normal', 'private'].map(function (m) { return '<option' + (a.memory === m ? ' selected' : '') + '>' + m + '</option>'; }).join('') + '</select></label>' +
+          '<div class="os-row"><button class="os-btn primary" type="submit">Save</button></div></form>');
+      },
+      saveConfig: function (id) {
+        var f = document.getElementById('agcfg'), v = function (n) { return f.elements[n].value; };
+        var tools = Array.prototype.filter.call(f.querySelectorAll('input[name=tool]'), function (c) { return c.checked; }).map(function (c) { return c.value; });
+        var mode = v('mode'), args = { id: id, tools: tools, ai: f.elements.ai.checked, tier: v('tier'), dailyBudgetUsd: +v('budget'), maxTokens: +v('tokens'), maxToolCalls: +v('calls'), maxMs: +v('secs') * 1000, memory: v('memory'),
+          schedule: mode === 'off' ? { mode: 'off' } : { mode: mode, hour: +v('hour'), day: +v('day') } };
+        OS.call('agents.saveConfig', args).then(function () { OS.ui.close(); done(); }, function (e) { alert(e.message || e); });
+      },
+      addGoal: function (btn) {
+        var x = OS.ui.read('aggoal');
+        ['priority', 'remainingHours', 'minHours', 'maxHours'].forEach(function (k) { if (x[k] == null) delete x[k]; });
+        if (!x.deadline) delete x.deadline;
+        OS.act(btn, function () { return OS.call('agents.goalSave', x).then(done); });
+      },
+      delGoal: function (btn, id) { if (confirm('Delete this goal?')) OS.act(btn, function () { return OS.call('agents.goalDelete', { id: id }).then(done); }); },
+      plan: function () {
+        var h = document.getElementById('ag-p-hours').value;
+        OS.state.agPlanArgs = { days: +document.getElementById('ag-p-days').value || 7, reserve: +document.getElementById('ag-p-res').value || 0 };
+        if (h !== '') OS.state.agPlanArgs.hours = +h;
+        OS.state.agPlanRun = true; OS.invalidate('agents.plan'); OS.rerender();
+      }
+    };
+
+    OS.register({ id: 'agents', name: 'Agents', order: 1, render: function (sub, args) {
+      var body = sub === 'agents' ? agentsView() : sub === 'recs' ? recsView() : sub === 'runs' ? runsView(args[0]) : sub === 'approvals' ? approvalsView() : sub === 'plan' ? planView() : briefView();
+      return '<div class="cl-scope">' + tabs(sub || '') + body + '</div>';
+    } });
+    // command bar: agent-aware commands run the matching agent and open its trace (typed: agents.run is 'internal', no external action)
+    [['agents.chief', 'Ask my Chief of Staff what to prioritize', 'chief', 'prioritize priorities today focus what should i do chief staff'],
+      ['agents.academic', 'Review my academic readiness', 'academic', 'academic exam readiness school tutor study'],
+      ['agents.career', 'Review my career pipeline and follow-ups', 'career', 'career internship applications networking follow up'],
+      ['agents.research', 'Find research projects that need attention', 'research', 'research experiment next quant'],
+      ['agents.decision', 'Review my decisions and forecasts', 'decision', 'decisions forecasts calibration review'],
+      ['agents.operations', 'Explain failing jobs and integrations', 'operations', 'automation failed errors integrations health why'],
+      ['agents.productivity', 'Compare my free time with my goals', 'productivity', 'time schedule overloaded goals week free']
+    ].forEach(function (c) {
+      OS.command({ id: c[0], title: c[1], group: 'AI', keywords: c[3], level: 'internal', run: function () {
+        location.hash = '/os/agents';
+        OS.call('agents.run', { agentId: c[2], trigger: 'command' }).then(function (r) { OS.invalidate('agents.'); location.hash = '/os/agents/runs/' + r.id; }, function (e) { alert(e.message || e); });
+      } });
+    });
+    OS.command({ id: 'agents.plan', title: 'Create a feasible plan for my week (goal planner)', group: 'Actions', keywords: 'plan week allocate hours goals time', level: 'read',
+      run: function () { location.hash = '/os/agents/plan'; } });
+    OS.command({ id: 'agents.weekly', title: 'Weekly strategic review', group: 'AI', keywords: 'weekly review week summary strategic', level: 'internal',
+      run: function () { location.hash = '/os/agents'; OS.call('agents.run', { agentId: 'chief', briefing: 'weekly', trigger: 'command' }).then(function () { OS.invalidate('agents.'); OS.rerender(); }); } });
+  })();
+</script>
+
+<style>
   .rl-workspace { display:grid; gap:14px; min-width:0; }
   .rl-workspace .os-row { justify-content:space-between; }
   .rl-workspace .os-form .os-row { justify-content:flex-start; }
@@ -3489,10 +3747,178 @@ var CRPage = {
       CRPage.scenarioResult(CRPage.scenario) + '</div>';
   }
 };
-OS.register({ id:'career',name:'Career',order:11,render:function (tab) {
+var RCP = {
+  buttons: function (items) {
+    return '<div class="os-row cr-controls">' + items.map(function (item) {
+      return '<button type="button" class="os-btn" onclick="' + item[1] + '">' + esc(item[0]) + '</button>';
+    }).join('') + '</div>';
+  },
+  lines: function (items) {
+    return '<ul class="cr-list">' + items.map(function (item) { return '<li>' + esc(item) + '</li>'; }).join('') + '</ul>';
+  },
+  form: function (title, fields, value, submit) {
+    OS.ui.modal(title, OS.ui.form('rc-edit', fields.map(function (field) {
+      return { name:field[0], label:field[1], type:field[2], value:value[field[0]], step:field[2] === 'number' ? 'any' : null,
+        options:field[3], help:field[4] };
+    }), 'Save', submit));
+    document.querySelector('#rc-edit input, #rc-edit select, #rc-edit textarea').focus();
+  },
+  base: '#/os/career/contacts',
+  current: null,
+  candidates: [],
+  linkCandidates: [],
+  query: { list:'', import:'' },
+  page: function (args) {
+    var first = args[0] || '';
+    if (/^rel_[0-9a-f]{12}$/.test(first)) {
+      return OS.ui.view(OS.load('career.contactDetail', {id:first}), RCP.detail);
+    }
+    var importing = first === 'import', sub = importing ? '/import' : '/list';
+    var q = RCP.query[importing ? 'import' : 'list'], page = /^\d{1,2}$/.test(args[1]) ? +args[1] : 0;
+    var prev = RCP.base + sub;
+    return '<div class="os-row cr-controls"><a class="os-btn" href="' + RCP.base + '">Saved contacts</a><a class="os-btn" href="' +
+      RCP.base + '/import">Import from outreach</a></div>' +
+      (importing ? '<p>Choose individual records from existing recruiting outreach. Message bodies are never imported.</p>' :
+        RCP.buttons([['Add contact','RCP.edit()']])) +
+      '<form class="os-form" id="rc-search" onsubmit="event.preventDefault();RCP.search(this,' + importing +
+      ')"><label>Search ' + (importing ? 'outreach' : 'contacts') + '<input name="q" value="' + esc(q) +
+      '" type="search" maxlength="160"></label><button class="os-btn" type="submit">Search</button></form>' +
+      OS.ui.view(OS.load('career.' + (importing ? 'contactCandidates' : 'contactList'), {q:q,page:page}), function (res) {
+        if (importing) RCP.candidates = res.items;
+        var list = res.items.length ? '<ul class="cr-list">' + res.items.map(function (c, i) {
+          var name = esc(c.name), main = importing ? name : '<a href="' + RCP.base + '/' + encodeURIComponent(c.id) + '">' + name + '</a>';
+          return '<li>' + main + ' ' + esc([c.company,c.position,c.followUp ? (c.due ? 'Follow-up due ' : 'Follow up ') + c.followUp : '',
+            c.outstanding ? 'Awaiting reply in saved outreach' : '', c.email, c.status].filter(Boolean).join(' · ')) +
+            (importing ? ' <button class="os-btn" onclick="RCP.importContact(this,' + i + ')">Import <span class="sr-only">' + name + '</span></button>' : '') + '</li>';
+        }).join('') + '</ul>' : OS.ui.empty(importing ? 'No matching unimported outreach records.' : 'No matching contacts.');
+        return CRPage.panel(importing ? 'Outreach candidates' : 'Professional contacts', list +
+          (page ? '<a class="os-btn" href="' + prev + '/' + (page - 1) + '">Previous page</a> ' : '') +
+          (res.next ? '<a class="os-btn" href="' + prev + '/' + (page + 1) + '">Next page</a>' : ''));
+      });
+  },
+  search: function (form, importing) {
+    RCP.query[importing ? 'import' : 'list'] = form.elements.q.value.trim();
+    var hash = RCP.base + (importing ? '/import' : '/list');
+    if (location.hash === hash) OS.rerender();
+    else location.hash = hash;
+  },
+  detail: function (data) {
+    RCP.current = data;
+    var c = data.contact;
+    var history = (c.interactions || []).map(function (i) {
+      return i.day + ' · ' + i.kind + ' · ' + i.note;
+    }).reverse().concat((c.outreach || []).map(function (o) {
+      return ['Dashboard outreach snapshot', o.email, o.status, o.sent ? 'sent ' + CRPage.when(o.sent) : '',
+        o.replied ? 'reply ' + CRPage.when(o.replied) : ''].filter(Boolean).join(' · ');
+    }));
+    return '<a href="' + RCP.base + '">All contacts</a>' + RCP.buttons([['Edit contact','RCP.edit(true)'],
+      ['Log interaction','RCP.interaction()'],['Link application or meeting','RCP.linkForm()']].concat(c.email ? [['Refresh outreach','RCP.refresh(this)']] : [])) + CRPage.panel(c.name, OS.ui.kv({
+      Company:c.company, Position:c.position, Industry:c.industry, Email:c.email, Phone:c.phone,
+      'Other email addresses':(c.aliases || []).join(', '), Context:c.context, Preferences:c.preferences,
+      'First interaction':c.firstInteraction, 'Latest interaction':c.latestInteraction, 'Follow-up date':c.followUp
+    })) + CRPage.panel('Interaction history', history.length ? RCP.lines(history) : OS.ui.empty('Log a meeting or conversation.')) +
+      CRPage.panel('Recorded relationships', (c.company || (c.links || []).length) ?
+        RCP.lines((c.company ? [c.name + ' → Company · ' + c.company] : []).concat((c.links || []).map(function (l) {
+          return c.name + ' → ' + (l.kind === 'meeting' ? 'Calendar meeting' : 'Internship application') + ' · ' + l.title +
+            (l.detail ? ' · ' + l.detail : '');
+        }))) : OS.ui.empty('Link an actual application or calendar record.')) +
+      (data.duplicates.length ? CRPage.panel('Possible duplicates', '<ul class="cr-list">' + data.duplicates.map(function (d,i) {
+        return '<li>' + esc([d.name,d.company,d.email].filter(Boolean).join(' · ')) +
+          ' <button class="os-btn" onclick="RCP.mergeForm(' + i + ')">Review merge</button></li>';
+      }).join('') + '</ul>') : '');
+  },
+  edit: function (editing) {
+    var fields = [['name','Name'],['company','Company'],['position','Position'],['industry','Industry'],['email','Email','email'],
+      ['phone','Phone'],['context','Relationship context','textarea'],['preferences','Your preferences','textarea'],['followUp','Follow-up date','date']];
+    RCP.form(editing ? 'Edit contact' : 'Add contact', fields, editing ? RCP.current.contact : {}, 'RCP.save(this,' + Boolean(editing) + ')');
+  },
+  submit: function (btn, action, getArgs) {
+    var form = btn.form;
+    if (form) form.querySelectorAll('.os-err').forEach(function (el) { el.remove(); });
+    return OS.act(btn, function () {
+      return OS.call('career.' + action, getArgs()).then(function (result) {
+        OS.ui.close();
+        OS.invalidate('career.contact');
+        location.hash = RCP.base + '/' + result.id;
+      });
+    });
+  },
+  save: function (form, editing) {
+    return RCP.submit(form.querySelector('[type=submit]'), 'contactSave', function () {
+      var c = editing ? RCP.current.contact : {};
+      return {id:c.id, rev:c.rev, contact:OS.ui.read('rc-edit')};
+    });
+  },
+  refresh: function (btn) {
+    var c = RCP.current.contact;
+    return RCP.submit(btn,'contactRefresh',function () { return {id:c.id,rev:c.rev}; });
+  },
+  importContact: function (btn, i) {
+    var record = RCP.candidates[i];
+    return RCP.submit(btn,'contactImport',function () { return {email:record.email}; });
+  },
+  interaction: function () {
+    RCP.form('Log interaction', [['day','Interaction date','date'],['kind','Interaction type'],['note','Notes','textarea']],
+      {}, 'RCP.saveInteraction(this)');
+  },
+  saveInteraction: function (form) {
+    return RCP.submit(form.querySelector('[type=submit]'), 'contactInteraction', function () {
+      var c = RCP.current.contact;
+      return Object.assign({id:c.id,rev:c.rev},OS.ui.read('rc-edit'));
+    });
+  },
+  linkForm: function () {
+    RCP.linkCandidates = [];
+    OS.ui.modal('Link an application or meeting',
+      OS.ui.form('rc-edit', [{name:'kind',label:'Source',type:'select',options:[
+        {value:'application',label:'Internship applications'},{value:'meeting',label:'Upcoming calendar meetings'}
+      ]},{name:'q',label:'Title or company',type:'text',required:true}], 'Search records','RCP.findLinks(this)') +
+      '<div id="rc-link-results" aria-live="polite"></div>');
+    document.querySelector('#rc-edit input').focus();
+  },
+  findLinks: function (form) {
+    var results = document.getElementById('rc-link-results'), params = OS.ui.read('rc-edit'), btn = form.querySelector('[type=submit]');
+    form.querySelectorAll('.os-err').forEach(function (el) { el.remove(); });
+    results.textContent = 'Searching';
+    return OS.act(btn, function () {
+      return OS.call('career.contactLinkCandidates',params).then(function (items) {
+        if (!results.isConnected) return;
+        RCP.linkCandidates = items;
+        results.innerHTML = items.length ? '<ul class="cr-list">' + items.map(function (x,i) {
+          return '<li>' + esc([x.title,x.detail].filter(Boolean).join(' · ')) +
+            ' <button class="os-btn" onclick="RCP.linkRecord(this,' + i + ')">Link record</button></li>';
+        }).join('') + '</ul>' : OS.ui.empty('No matching records from that source.');
+      }, function (e) {
+        if (results.isConnected) results.textContent = '';
+        throw e;
+      });
+    });
+  },
+  linkRecord: function (btn, i) {
+    var item = RCP.linkCandidates[i], c = RCP.current.contact;
+    return RCP.submit(btn, 'contactLink', function () {
+      return {id:c.id,rev:c.rev,kind:item.kind,sourceId:item.id};
+    });
+  },
+  mergeForm: function (i) {
+    var other = RCP.current.duplicates[i];
+    RCP.form('Merge ' + other.name + ' into ' + RCP.current.contact.name, [
+      ['ack','Keep the open contact as primary and combine outreach evidence and interaction history','checkbox']
+    ], {}, 'RCP.merge(this,' + i + ')');
+  },
+  merge: function (form, i) {
+    return RCP.submit(form.querySelector('[type=submit]'), 'contactMerge', function () {
+      if (!OS.ui.read('rc-edit').ack) throw new Error('Confirm the primary contact first');
+      var c = RCP.current.contact, other = RCP.current.duplicates[i];
+      return {id:c.id,rev:c.rev,otherId:other.id,otherRev:other.rev};
+    });
+  }
+};
+OS.register({ id:'career',name:'Career',order:11,render:function (tab, args) {
   var nav = '<nav class="os-row cr-controls" aria-label="Career views">' + [
-      ['','Overview'],['pathways','Pathways'],['skills','Skill tree'],['roadmap','Roadmap'],['scenario','Scenarios'],['activity','Import activity']
+      ['','Overview'],['pathways','Pathways'],['skills','Skill tree'],['roadmap','Roadmap'],['scenario','Scenarios'],['contacts','Contacts'],['activity','Import activity']
     ].map(function (r) { return '<a class="os-btn' + ((tab || '') === r[0]?' primary" aria-current="page':'') + '" href="#/os/career' + (r[0]?'/'+r[0]:'') + '">' + r[1] + '</a>'; }).join('') + '</nav>';
+  if (tab === 'contacts') return nav + RCP.page(args || []);
   if (tab === 'activity') return nav + CRPage.panel('Import recruiting activity',CRPage.activityView()) +
     OS.ui.view(OS.load('career.dashboard'),function (v) {
       CRPage.view = v;
@@ -8115,7 +8541,7 @@ var TS = (function () {
       var when = x.when ? TW_WHEN(x.when, w.id === 'reviews' || w.id === 'milestones') : ''; // review/due dates are calendar days
       var title = x.href ? '<a href="' + esc(x.href) + '">' + esc(x.title) + '</a>' : esc(x.title);
       var extra = '';
-      if (w.id === 'recommended' && x.urgency != null) extra = OS.ui.badge(x.urgency >= 0.75 ? 'urgent' : x.urgency >= 0.5 ? 'soon' : 'later', x.urgency >= 0.75 ? 'bad' : x.urgency >= 0.5 ? 'warn' : 'info');
+      if ((w.id === 'recommended' || w.id === 'chief') && x.urgency != null) extra = OS.ui.badge(x.urgency >= 0.75 ? 'urgent' : x.urgency >= 0.5 ? 'soon' : 'later', x.urgency >= 0.75 ? 'bad' : x.urgency >= 0.5 ? 'warn' : 'info');
       if (w.id === 'approvals') extra = '<span class="os-row"><button class="os-btn primary" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:true}).then(function(){return OVV.refresh()})})">Approve</button>' +
         '<button class="os-btn" onclick="OS.act(this,function(){return OS.call(\'core.approve\',{id:\'' + esc(x.id) + '\',approve:false}).then(function(){return OVV.refresh()})})">Reject</button></span>';
       if (w.id === 'integrations' && x.sub) extra = OS.ui.badge(x.sub, /ok|healthy|connected/i.test(x.sub) ? 'ok' : /fail|error|down/i.test(x.sub) ? 'bad' : 'info');
@@ -8128,7 +8554,7 @@ var TS = (function () {
       else if (w.error) body = '<div class="os-err">' + esc(w.error) + '</div>';
       else if ('final' in w) body = OVV.final(w.final, Date.now());
       else if (!w.items.length) body = OS.ui.empty(w.id === 'recommended' ? 'Nothing needs attention right now. Insights come from your calendar, applications, cold emails, tasks and twin memories.' :
-        w.id === 'approvals' ? 'Nothing is waiting for approval.' : 'Nothing here yet.');
+        w.id === 'approvals' ? 'Nothing is waiting for approval.' : w.id === 'chief' ? 'No open recommendations. Open Agents and run the Chief of Staff.' : 'Nothing here yet.');
       else body = w.items.map(function (x) { return itemHtml(w, x); }).join('');
       var head = '<div class="ov-head"><a href="' + esc(w.href) + '"><h3 class="label" style="margin:0">' + esc(w.title) + '</h3></a>' +
         (w.installed && !w.error && !('final' in w) ? '<span class="ov-n">' + (w.total > w.items.length ? w.items.length + ' of ' + w.total : String(w.total)) + '</span>' : '') + '</div>';
@@ -8301,6 +8727,20 @@ var TS = (function () {
       ],
       notes: [
         "Widgets read saved Personal OS records, including Digital Twin insights and the approval queue. Overview works without an AI key. Twin source permissions affect its recommendations."
+      ]
+    },
+    {
+      id: "agents", title: "Agents",
+      question: "How do I get a daily plan from my agents?",
+      links: [["Open Agents","agents"],["Open Plan","agents/plan"]],
+      steps: [
+        "Open Agents and press Run Chief of Staff. It runs every enabled specialist (Academic, Career, Research, Finance, Productivity, Operations, Decision Review) and lists today's priorities with evidence, the action, urgency, and limits.",
+        "Mark each recommendation Done or Dismiss it for 7 days. Recommendations resolve on their own when the condition behind them clears.",
+        "Open Approvals to approve or reject what an agent proposes, such as a Gmail follow-up draft. Nothing external runs until you approve it.",
+        "Use Plan to add goals and split your free hours between them. The plan shows hours per goal, binding constraints, pace against each deadline, and three alternative splits."
+      ],
+      notes: [
+        "Agents read only their listed tools and stop at their time, tool-call, token, and daily AI budget limits. Configure lets you change tools, schedule, budget, model tier, and memory access. Runs shows each run's trace, the facts it read, and the Twin memories it used and why. Agents work without an AI key; the optional AI summary uses ANTHROPIC_KEY and must cite the records it rests on. The Chief of Staff runs daily at 7:00 CT and writes a weekly review on Sundays."
       ]
     },
     {
