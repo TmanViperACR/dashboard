@@ -1544,6 +1544,11 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       },
       toggleHook: function (btn, id, on) { OS.act(btn, function () { return OS.call('hub.toggleWebhook', { id: id, enabled: on }).then(function () { OS.invalidate('hub.webhooks'); }); }); },
       delHook: function (btn, id) { if (confirm('Delete this webhook and its secret?')) OS.act(btn, function () { return OS.call('hub.deleteWebhook', { id: id }).then(function () { OS.invalidate('hub.webhooks'); }); }); },
+      readNote: function (btn, id) { OS.act(btn, function () { return OS.call('core.notificationRead', id ? { id: id } : { all: true }).then(function () { OS.invalidate('core.notifications'); }); }); },
+      saveBudget: function (btn) {
+        var v = OS.ui.read('hub-budget'), d = parseFloat(v.globalDailyUsd), m = parseFloat(v.globalMonthlyUsd);
+        OS.act(btn, function () { return OS.call('core.aiBudgetSet', { globalDailyUsd: d, globalMonthlyUsd: m }).then(function () { OS.invalidate('core.aiUsage'); }); });
+      },
       approve: function (btn, id, yes) { OS.act(btn, function () { return OS.call('core.approve', { id: id, approve: yes }).then(function () { OS.invalidate('core.'); }); }); },
       tick: function (btn) { OS.act(btn, function () { return OS.call('core.tick').then(function (r) { OS.invalidate('core.'); alert(r.skipped || ('Ran ' + r.ran + ' job(s) in ' + r.ms + ' ms')); }); }); },
       job: function (id) {
@@ -1629,7 +1634,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         }) + '<div style="margin-top:12px">' + OS.ui.form('hub-newsec', [{ name: 'name', label: 'Add another secret (NAME_LIKE_THIS)' }], 'Add', 'HUB.newSecret()') + '</div>', 'violet');
     }
     function system() {
-      var jobs = OS.load('core.jobs'), aps = OS.load('core.approvals'), evs = OS.load('core.events'), ai = OS.load('core.aiUsage');
+      var jobs = OS.load('core.jobs'), aps = OS.load('core.approvals'), evs = OS.load('core.events'), ai = OS.load('core.aiUsage'), nts = OS.load('core.notifications');
       return '<div class="os-row" style="margin-bottom:12px"><button class="os-btn" onclick="HUB.tick(this)">Run due jobs now</button><span class="dim" style="font-size:12px">Jobs also run when the Dip-Buy VM checks in (every minute) and while a dashboard page is open.</span></div>' +
         card('Waiting for your approval', OS.ui.view(aps, function (list) {
           var pend = list.filter(function (a) { return a.status === 'pending'; });
@@ -1641,6 +1646,15 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
             '<details style="margin-top:8px"><summary class="dim">History</summary>' + OS.ui.table('hub-aphist', list.filter(function (a) { return a.status !== 'pending'; }), [
               { key: 'decidedAt', label: 'Decided', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'summary', label: 'Action' }, { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(v, tone(v)); } }, { key: 'error', label: 'Error' }], { search: false }) + '</details>';
         }), 'violet') + '<div style="height:14px"></div>' +
+        card('Notifications', OS.ui.view(nts, function (n) {
+          return (n.unread ? '<div class="os-row" style="margin-bottom:8px"><button class="os-btn" onclick="HUB.readNote(this)">Mark all read (' + n.unread + ')</button></div>' : '') +
+            (n.list.length ? n.list.map(function (x) {
+              return '<div class="row"><div><div class="t">' + (x.read ? '' : '● ') + esc(x.title) + '</div><div class="s">' + esc(x.source) + ' · ' + esc(OS.ui.when(x.created)) + (x.body ? ' · ' + esc(x.body) : '') + '</div></div>' +
+                '<div class="r">' + OS.ui.badge(x.level, x.level === 'urgent' ? 'bad' : x.level === 'warn' ? 'warn' : 'info') +
+                (x.link && x.link.indexOf('#/') === 0 ? ' <a class="os-btn" href="' + esc(x.link) + '">Open</a>' : '') +
+                (x.read ? '' : ' <button class="os-btn" onclick="HUB.readNote(this,\'' + esc(x.id) + '\')">Read</button>') + '</div></div>';
+            }).join('') : OS.ui.empty('No notifications. Modules post here when something needs your attention (failed jobs, offline worker, follow-ups due).'));
+        }), 'violet') + '<div style="height:14px"></div>' +
         card('Jobs', OS.ui.view(jobs, function (list) {
           return OS.ui.table('hub-jobs', list, [{ key: 'created', label: 'Queued', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'kind', label: 'Kind' },
             { key: 'status', label: 'Status', fmt: function (v) { return OS.ui.badge(v, tone(v)); } }, { key: 'attempts', label: 'Tries' }, { key: 'ms', label: 'ms' },
@@ -1651,8 +1665,11 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
             { key: 'payload', label: 'Payload', fmt: function (v) { return '<span class="dim" style="font-size:12px">' + esc(JSON.stringify(v).slice(0, 120)) + '</span>'; } }], { empty: 'No events yet.' });
         }), 'violet') + card('AI usage', OS.ui.view(ai, function (u) {
           return (u.configured ? '' : '<div class="warn" style="font-size:13px;margin-bottom:8px">AI is off until ANTHROPIC_KEY is set under Secrets.</div>') +
-            OS.ui.kv({ 'Calls (all time)': u.calls, 'Spend (all time)': '$' + u.costUsd.toFixed(4) }) +
-            OS.ui.table('hub-ai', u.recent, [{ key: 'created', label: 'When', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'task', label: 'Task' }, { key: 'model', label: 'Model' },
+            OS.ui.kv({ 'Calls (all time)': u.calls, 'Spend (all time)': '$' + u.costUsd.toFixed(4), 'Today': '$' + u.spend.day.toFixed(4) + ' of $' + u.budget.globalDailyUsd,
+              'This month': '$' + u.spend.month.toFixed(4) + ' of $' + u.budget.globalMonthlyUsd, Models: u.models.fast + ' (fast) · ' + u.models.deep + ' (deep)' }) +
+            '<details style="margin:8px 0"><summary class="dim">AI budget</summary><p class="dim" style="font-size:12px">AI calls stop (with a clear message) once today\'s or this month\'s spend reaches the cap.</p>' +
+            OS.ui.form('hub-budget', [{ name: 'globalDailyUsd', label: 'Daily cap ($)', type: 'number', step: '0.01', value: u.budget.globalDailyUsd }, { name: 'globalMonthlyUsd', label: 'Monthly cap ($)', type: 'number', step: '0.01', value: u.budget.globalMonthlyUsd }], 'Save caps', 'HUB.saveBudget(this.querySelector(\'button\'))') + '</details>' +
+            OS.ui.table('hub-ai', u.recent, [{ key: 'created', label: 'When', fmt: function (v) { return esc(OS.ui.when(v)); } }, { key: 'task', label: 'Task' }, { key: 'caller', label: 'Caller' }, { key: 'model', label: 'Model' },
               { key: 'ok', label: 'OK', fmt: function (v) { return OS.ui.badge(v ? 'ok' : 'failed', v ? 'ok' : 'bad'); } }, { key: 'costUsd', label: '$', fmt: function (v) { return (v || 0).toFixed(4); } }], { search: false, empty: 'No AI calls yet.' });
         }), 'violet') + '</div>';
     }
