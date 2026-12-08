@@ -8964,6 +8964,13 @@ var TS = (function () {
         "Hub shows connection tests, API call logs, and the app’s job and approval records. You can inspect them without an AI key. Secrets live in Google Apps Script properties and the dashboard shows whether a value is set. Keep tokens in Secrets. For a direct action such as Send in the custom API console, clicking the button authorizes the request.",
         "Google services use the dashboard’s existing permissions. Drive is unavailable in Hub."
       ]
+    },
+    {
+      id: "system-health", title: "System Health",
+      question: "How do I inspect worker health, logs, or history?",
+      links: [["Open System Health","system-health"],["View diagnostics","system-health/logs"],["Capture history","system-health/history"]],
+      steps: [],
+      notes: ["Open System Health to review worker heartbeat age, integration tests, queue status, API p95, and AI usage.","Use Diagnostics to filter and download a page of records. Open a job to inspect its status or manage a history capture.","Use History to set capture times and retention. Collection starts with a real observation. Use Alerts to set thresholds for in-app alerts.","Scheduled work needs an active worker or browser. The standalone dashboard uses an eight-hour session. Sign out to revoke the current session."]
     }
   ];
 
@@ -9055,6 +9062,203 @@ var TS = (function () {
   command('open', 'Open help', 'guide instructions shortcuts');
   sections.forEach(function (section) { command(section.id, section.question, section.title, section.id); });
 })();
+</script>
+
+<style>
+  .os-system button, .os-system input, .os-system select { min-height:44px }
+  .os-system .os-row { flex-wrap:wrap; gap:8px }
+  .os-system label { display:flex; flex-direction:column; gap:4px }
+  .os-system pre { white-space:pre-wrap; overflow-wrap:anywhere }
+</style>
+<script>
+(function () {
+  var logArgs = { source:'jobs' }, historyBefore = null;
+  function refresh(prefix) { OS.invalidate(prefix); OS.rerender(); }
+  function act(button, fn) { return OS.act(button, fn); }
+  function k(label, value) { return '<div><b>' + esc(label) + '</b><br>' + esc(value == null ? 'Unavailable' : value) + '</div>'; }
+  function section(title, body) { return '<section class="os-panel"><h3>' + esc(title) + '</h3>' + body + '</section>'; }
+  function table(id, rows, columns) { return OS.ui.table(id, rows, columns, { search:false, empty:'No records in this page.' }); }
+  function at(ms) {
+    return ms ? new Date(ms).toLocaleString('en-US', { timeZone:'America/Chicago', month:'short', day:'numeric', hour:'numeric', minute:'2-digit', timeZoneName:'short' }) : '—';
+  }
+  function displayHealth(data) {
+    var q=data.queue, api=data.api, ai=data.ai;
+    return section('Availability', '<div class="os-row">' +
+      k('Dashboard API', data.available ? 'Responding at ' + at(data.observedAt) : 'Unavailable') +
+      k('Dip-Buy VM heartbeat', at(data.legacyVmAt)) + '</div>') +
+      section('Workers', '<p>Registered workers are offline after three minutes without a signed heartbeat.</p>' + table('system-workers', data.workers.map(function (w) {
+        return { id:w.id, status:w.status, heartbeat:at(w.heartbeatAt) };
+      }), [{key:'id',label:'Worker'},{key:'status',label:'State'},{key:'heartbeat',label:'Last heartbeat'}]) +
+      '<form class="os-form" onsubmit="return SystemHealth.register(event)"><div class="os-row"><label>Worker ID<input name="workerId" pattern="[a-z][a-z0-9\\x2d]{1,29}" maxlength="30" required></label>' +
+      '<button class="os-btn" type="submit">Register or rotate</button><button class="os-btn" type="button" onclick="SystemHealth.revoke(this)">Revoke</button></div></form>') +
+      section('Integrations', table('system-integrations',data.integrations.map(function (r) {
+        return {id:r.id,status:r.status,checked:at(r.checkedAt)};
+      }),[{key:'id',label:'Integration'},{key:'status',label:'Last recorded state'},{key:'checked',label:'Last test'}])) +
+      section('Queue, API and AI', '<p>Queue and usage summaries cover up to 200 recent records per source.</p><div class="os-row">' +
+      k('Queue sample', q.sampled + ' / ' + q.total) + k('Pending in sample', q.pending) + k('Oldest due in sample', at(q.oldestPendingAt)) + k('Failed in sample',q.failed) +
+      k('API calls sampled',api.sampled) + k('API failures in sample',api.failed) + k('API p95',api.p95Ms == null ? null : api.p95Ms + ' ms') +
+      k('AI calls sampled',ai.sampled) + k('AI tokens in sample',ai.tokens) + k('AI cost in sample','$' + ai.costUsd.toFixed(4)) + '</div>') +
+      section('Recent authentication failures', '<p>Best-effort counts since the last cache reset.</p><div class="os-row">' +
+        k('Session exchanges',data.security.sessionFailures) + k('Worker requests',data.security.workerFailures) + '</div>');
+  }
+  function logs(data) {
+    var source = logArgs.source;
+    var headings = [{key:'id',label:'Record ID'},{key:'at',label:'Recorded'},{key:'status',label:'Status'},{key:'errorCategory',label:'Error category'},{key:'runtimeMs',label:'Runtime (ms)'}];
+    var rows = data.records.map(function (r) { return Object.assign({},r,{ at:at(r.at) }); });
+    if (source === 'jobs') headings.splice(2,0,{key:'kind',label:'Job type'});
+    if (source === 'ai') headings.splice(2,1,{key:'tokens',label:'Tokens'},{key:'costUsd',label:'Cost (USD)'});
+    return '<p>Filters apply to each page of recent records. Use Older to continue searching.</p>' + table('system-logs',rows,headings) +
+      (source !== 'jobs' ? '' : '<div class="os-row">' + data.records.map(function (r) {
+        return '<a class="os-btn" href="#/os/system-health/job/' + encodeURIComponent(r.id) + '">Inspect ' + esc(r.id) + '</a>';
+      }).join('') + '</div>') +
+      '<div class="os-row"><button class="os-btn" onclick="SystemHealth.download()">Download this page</button>' +
+      (data.next ? '<button class="os-btn" data-before="' + esc(data.next) + '" onclick="SystemHealth.logPage(this.dataset.before)">Older</button>' : '') + '</div>';
+  }
+  function history(data) {
+    var c = data.config;
+    var records = data.records.map(function (r) {
+      return section(at(r.observedAt), '<pre>' + esc(JSON.stringify(r.changed,null,2)) + '</pre>');
+    }).join('');
+    return section('Historical capture', '<form class="os-form" onsubmit="return SystemHealth.saveHistory(event)"><div class="os-row">' +
+      '<label><span>Automatic interval capture</span><input name="enabled" type="checkbox"' + (c.enabled?' checked':'') + '></label>' +
+      '<label>Interval (hours)<input name="interval" type="number" min="6" max="168" required value="' + c.intervalHours + '"></label>' +
+      '<label>Retention (days)<input name="retention" type="number" min="14" max="730" required value="' + c.retentionDays + '"></label>' +
+      '<button class="os-btn" type="submit">Save capture settings</button><button class="os-btn" type="button" onclick="SystemHealth.capture(this)">Capture now</button></div></form>') +
+      OS.ui.view(OS.load('system.schedule'),function (sched) {
+        return section('Recurring capture', '<form class="os-form" onsubmit="return SystemHealth.saveSchedule(event)"><div class="os-row">' +
+          '<label>Daily time (Central)<input name="time" type="time" value="' + esc(sched.time) + '"></label>' +
+          '<button class="os-btn" type="submit">Save daily time</button><button class="os-btn" type="button" onclick="SystemHealth.disableSchedule(this)">Disable daily capture</button></div></form>' +
+          '<p>Recurring jobs require an active queue driver. Scheduled spring times that do not occur are skipped. Fall times run once.</p>');
+      }) +
+      section('One-time capture', '<form class="os-form" onsubmit="return SystemHealth.scheduleCapture(event)"><div class="os-row">' +
+        '<label>Date (Central)<input type="date" name="date" required></label><label>Time (Central)<input type="time" name="time" required></label>' +
+        '<button class="os-btn" type="submit">Schedule capture</button></div></form>') +
+      (records || OS.ui.empty('Capture now to start collecting history.')) +
+      (data.next ? '<button class="os-btn" data-before="' + esc(data.next) + '" onclick="SystemHealth.historyPage(this.dataset.before)">Older</button>' : '');
+  }
+  function jobDetails(id, j) {
+    return '<a href="#/os/system-health/logs">Back to diagnostics</a>' +
+      section(j.id, '<div class="os-row">' + k('Type',j.kind) + k('Module',j.origin) + k('Status',j.status) +
+      k('Attempts',j.attempts + ' / ' + j.maxAttempts) + k('Worker',j.worker) + k('Scheduled',at(j.scheduledAt)) + k('Next attempt',at(j.runAt)) +
+      k('Started',at(j.startedAt)) + k('Finished',at(j.finishedAt)) + k('Runtime (ms)',j.runtimeMs) + k('Category',j.errorCategory) +
+      k('Result',j.result ? (j.result.captured ? 'Captured ' + (j.result.domains || []).join(', ') : 'No source changes') : j.hasResult ? 'Recorded' : 'Unavailable') + '</div>') +
+      (j.kind === 'phase.capture' && /^(failed|dead|queued|retry)$/.test(j.status) ?
+        '<button class="os-btn" onclick="SystemHealth.manage(this)">' + (/^(failed|dead)$/.test(j.status) ? 'Retry' : 'Cancel') + ' history capture</button>' : '');
+  }
+  var alertLabels={failures:'Failed jobs in 24 hours',workers:'Offline workers',integrations:'Disconnected integrations',
+    aiBudget:'AI spend in 24 hours (USD)',latency:'API p95 (ms)',queue:'Pending jobs',auth:'Recent auth failures'};
+  function alerts(data) {
+    var form=Object.keys(alertLabels).map(function (name) {
+      return '<label>' + esc(alertLabels[name]) + '<input type="number" min="0" step="' + (name==='aiBudget'?'0.001':'1') +
+        '" required name="' + name + '" value="' + esc(data.thresholds[name] || 0) + '"></label>';
+    }).join('');
+    var rows=data.alerts.map(function (r) { return {at:at(r.at),category:alertLabels[r.category],observed:r.observed,threshold:r.threshold}; });
+    return section('Alert thresholds', '<p>Set a threshold to zero to disable it. Alerts use the bounded health samples and require an active scheduler.</p>' +
+      '<form class="os-form" onsubmit="return SystemHealth.saveAlerts(event)"><div class="os-row">' + form +
+      '<button class="os-btn" type="submit">Save thresholds</button></div></form>') +
+      section('Recent alerts',table('system-alerts',rows,[{key:'at',label:'Observed at'},{key:'category',label:'Signal'},{key:'observed',label:'Value'},{key:'threshold',label:'Threshold'}]));
+  }
+  function render(sub, args) {
+    var names = { '':'Overview', logs:'Diagnostics', history:'History', alerts:'Alerts', storage:'Storage' };
+    var nav = '<div class="os-row">' + Object.keys(names).map(function (id) {
+      return '<a class="os-btn" href="#/os/system-health' + (id ? '/' + id : '') + '">' + names[id] + '</a>';
+    }).join('') + '</div>';
+    var body;
+    if (sub === 'logs') body = '<form class="os-form" onsubmit="return SystemHealth.filter(event)"><div class="os-row">' +
+      '<label>Log source<select name="source">' + ['jobs','api','ai'].map(function (s) {
+        return '<option' + (s === logArgs.source ? ' selected' : '') + '>' + s + '</option>';
+      }).join('') + '</select></label><label>Search<input name="query" maxlength="80" value="' + esc(logArgs.query || '') +
+      '"></label><label>Start date (Central)<input name="fromDate" type="date" value="' + esc(logArgs.fromDate || '') +
+      '"></label><label>End date (Central)<input name="untilDate" type="date" value="' + esc(logArgs.untilDate || '') +
+      '"></label><button class="os-btn">Apply filters</button></div></form>' +
+      (logArgs.before ? '<button class="os-btn" onclick="SystemHealth.logPage()">Newest</button>' : '') + OS.ui.view(OS.load('system.logs',logArgs),logs);
+    else if (sub === 'history') body = (historyBefore ? '<button class="os-btn" onclick="SystemHealth.historyPage()">Newest</button>' : '') +
+      OS.ui.view(OS.load('system.history',{before:historyBefore}),history);
+    else if (sub === 'alerts') body = OS.ui.view(OS.load('system.alerts'),alerts);
+    else if (sub === 'storage') body = OS.ui.view(OS.load('system.storage'),function (s) {
+      return section('Sheet measurements', '<p>Elapsed time covers up to 20 recent records per table in this request.</p>' +
+        table('system-storage',s.tables,[{key:'table',label:'Table'},{key:'rowCount',label:'Rows'},{key:'sampledRows',label:'Read rows'},{key:'boundedReadMs',label:'Elapsed (ms)'}]));
+    });
+    else if (sub === 'job') body = OS.ui.view(OS.load('system.job',{id:args[0]}),function (j) { return jobDetails(args[0],j); });
+    else body = '<button class="os-btn" onclick="SystemHealth.refresh()">Refresh</button>' + OS.ui.view(OS.load('system.health'),displayHealth);
+    return '<div class="os-system"><h2>System Health</h2>' + nav + body + '</div>';
+  }
+  window.SystemHealth = {
+    refresh:function () { refresh('system.health'); },
+    register:function (event) {
+      event.preventDefault();
+      var id=event.target.elements.workerId.value;
+      act(event.submitter,function () {
+        return dashboardAuthPost({action:'workerRegister',token:key,id:id}).then(function (worker) {
+          OS.ui.modal('Worker credential','<p>Save this credential to the worker’s protected configuration now.</p>' +
+            '<label>Worker credential<input readonly value="' + esc(worker.token) + '"></label>');
+          refresh('system.health');
+        });
+      });
+      return false;
+    },
+    revoke:function (button) {
+      var id=button.form.elements.workerId.value;
+      if (!button.form.reportValidity() || !window.confirm('Revoke worker ' + id + '?')) return;
+      act(button,function () {
+        return dashboardAuthPost({action:'workerRevoke',token:key,id:id}).then(function () { refresh('system.health'); });
+      });
+    },
+    logPage:function (before) { logArgs.before=before; OS.rerender(); },
+    historyPage:function (before) { historyBefore=before == null ? null : before; OS.rerender(); },
+    filter:function (event) {
+      event.preventDefault();
+      var form=event.target.elements;
+      logArgs = { source:form.source.value, query:form.query.value, fromDate:form.fromDate.value, untilDate:form.untilDate.value };
+      OS.rerender();
+      return false;
+    },
+    download:function () {
+      var data=OS.load('system.logs',logArgs).data;
+      if (!data) return;
+      var url=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));
+      var link=document.createElement('a'); link.href=url; link.download='personal-os-diagnostics.json'; link.click();
+      setTimeout(function () { URL.revokeObjectURL(url); },1000);
+    },
+    saveAlerts:function (event) {
+      event.preventDefault();
+      var fields=event.target.elements, thresholds={};
+      Object.keys(alertLabels).forEach(function (name) { thresholds[name]=+fields[name].value; });
+      act(event.submitter,function () { return OS.call('system.alertConfig',{thresholds:thresholds}).then(function () { refresh('system.alerts'); }); });
+      return false;
+    },
+    saveHistory:function (event) {
+      event.preventDefault();
+      var f=event.target.elements, args={enabled:f.enabled.checked,intervalHours:+f.interval.value,retentionDays:+f.retention.value};
+      act(event.submitter, function () { return OS.call('system.historyConfig',args).then(function () { refresh('system.history'); }); });
+      return false;
+    },
+    saveSchedule:function (event) {
+      event.preventDefault();
+      var time=event.target.elements.time.value;
+      act(event.submitter, function () { return OS.call('system.scheduleSave',{time:time}).then(function () { refresh('system.schedule'); }); });
+      return false;
+    },
+    scheduleCapture:function (event) {
+      event.preventDefault();
+      var f=event.target.elements, args={date:f.date.value,time:f.time.value};
+      act(event.submitter,function () { return OS.call('system.scheduleCapture',args).then(function (job) {
+        OS.invalidate('system.logs'); OS.invalidate('system.health');
+        location.hash='#/os/system-health/job/' + encodeURIComponent(job.id);
+      }); });
+      return false;
+    },
+    disableSchedule:function (button) { act(button, function () { return OS.call('system.scheduleSave',{time:''}).then(function () { refresh('system.schedule'); }); }); },
+    capture:function (button) { act(button, function () { return OS.call('system.captureHistory').then(function () { refresh('system.history'); }); }); },
+    manage:function (button) {
+      var id=location.hash.split('/').pop(), action=button.textContent.indexOf('Retry')===0 ? 'retry' : 'cancel';
+      act(button, function () { return OS.call('system.manageCapture',{id:id,action:action}).then(function () {
+        OS.invalidate('system.logs'); OS.invalidate('system.health'); refresh('system.job');
+      }); });
+    }
+  };
+  OS.register({id:'system-health',name:'System Health',order:90,render:render});
+}());
 </script>
 
 <style>
