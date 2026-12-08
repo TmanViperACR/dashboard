@@ -2217,7 +2217,8 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         : '<p class="dim">' + esc(r.ai.setup || r.ai.reason || r.ai.error) + '</p>') : '<p class="dim">AI was off for this run.</p>';
       var live = r.status === 'queued' || r.status === 'running';
       return '<p><a href="#/os/agents/runs">← all runs</a></p><div class="card"><h3 class="label">' + esc(NAME[r.agentId] || r.agentId) + ' · ' + esc(when(r.created)) + ' · ' + OS.ui.badge(r.status) + '</h3>' +
-        (live ? '<div class="os-row"><button class="os-btn" onclick="AGV.cancel(this,\'' + esc(r.id) + '\')">Cancel run</button></div>' : '') + trace + '</div>' +
+        (live && (r.children || []).length ? '<p class="dim" style="font-size:13px">Specialists run as queued jobs; the Chief merges their results when they finish.</p>' : '') +
+        (live ? '<div class="os-row">' + ((r.children || []).length ? '<button class="os-btn" onclick="AGV.tick(this)">Run queued specialists now</button>' : '') + '<button class="os-btn" onclick="AGV.cancel(this,\'' + esc(r.id) + '\')">Cancel run</button></div>' : '') + trace + '</div>' +
         (r.errors && r.errors.length ? '<div class="os-err">' + r.errors.map(esc).join('<br>') + '</div>' : '') +
         (r.conflicts && r.conflicts.length ? '<div class="card"><h3 class="label">Conflicts</h3>' + r.conflicts.map(function (c) { return '<div>' + esc(c.text) + '</div>'; }).join('') + '</div>' : '') +
         '<div class="card"><h3 class="label">Tool steps (' + (r.steps || []).length + ' of max 6)</h3><ul>' + (steps || '<li class="dim">none</li>') + '</ul></div>' +
@@ -2281,6 +2282,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       run: function (btn, id, briefing) {
         OS.act(btn, function () { return OS.call('agents.run', { agentId: id, briefing: briefing || undefined }).then(function (r) { done(); if (!briefing) location.hash = '/os/agents/runs/' + r.id; }); });
       },
+      tick: function (btn) { OS.act(btn, function () { return OS.call('core.tick', {}).then(done); }); },
       cancel: function (btn, id) { OS.act(btn, function () { return OS.call('agents.cancel', { runId: id }).then(done); }); },
       toggle: function (btn, id, on) { OS.act(btn, function () { return OS.call('agents.update', { id: id, enabled: on }).then(done); }); },
       accept: function (btn, id, needsApproval) {
@@ -3820,12 +3822,7 @@ var RCP = {
   detail: function (data) {
     RCP.current = data;
     var c = data.contact;
-    var history = (c.interactions || []).map(function (i) {
-      return i.day + ' · ' + i.kind + ' · ' + i.note;
-    }).reverse().concat((c.outreach || []).map(function (o) {
-      return ['Dashboard outreach snapshot', o.email, o.status, o.sent ? 'sent ' + CRPage.when(o.sent) : '',
-        o.replied ? 'reply ' + CRPage.when(o.replied) : ''].filter(Boolean).join(' · ');
-    }));
+    var history = (c.history || []).map(function (h) { return [h.day, h.kind, h.text].filter(Boolean).join(' · '); });
     return '<a href="' + RCP.base + '">All contacts</a>' + RCP.buttons([['Edit contact','RCP.edit(true)'],
       ['Log interaction','RCP.interaction()'],['Link application or meeting','RCP.linkForm()']].concat(c.email ? [['Refresh outreach','RCP.refresh(this)']] : [])) + CRPage.panel(c.name, OS.ui.kv({
       Company:c.company, Position:c.position, Industry:c.industry, Email:c.email, Phone:c.phone,
@@ -8751,7 +8748,7 @@ var TS = (function () {
       steps: [
         "Open Agents and press Run Chief of Staff. It runs every enabled specialist (Academic, Career, Research, Finance, Productivity, Operations, Decision Review) and lists today's priorities with evidence, the action, urgency, and limits.",
         "Mark each recommendation Done or Dismiss it for 7 days. Recommendations expire on their own when the condition behind them clears.",
-        "Accept a recommendation that proposes an action, such as a Gmail follow-up draft, then approve or reject it under Approvals. Nothing external runs until you approve it.",
+        "Accept a recommendation that proposes an in-app action, then approve or reject it under Approvals. Nothing external runs until you approve it.",
         "Use Plan to add goals and split your free hours between them. The plan shows hours per goal, binding constraints, pace against each deadline, and three alternative splits."
       ],
       notes: [
