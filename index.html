@@ -4127,6 +4127,192 @@ OS.command({id:'career.milestone',title:'Add a career milestone',group:'Actions'
 </script>
 
 <style>
+  /* Life Scenario Simulator (Phase II C5): list, editor, side-by-side results, sensitivity. Shared OS UI kit from ui_os.html. */
+  .sc-opt { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 12px; background: var(--card); }
+  .sc-arow { display: grid; grid-template-columns: 1.2fr 1.4fr repeat(3, .7fr) .8fr 1.4fr auto; gap: 6px; align-items: end; margin-bottom: 8px; }
+  .sc-arow label { font-size: 11px; }
+  @media (max-width: 760px) { .sc-arow { grid-template-columns: 1fr 1fr; padding-bottom: 8px; border-bottom: 1px solid var(--line); } }
+  .sc-rank { margin: 0; padding-left: 20px; font-size: 13px; } .sc-rank li { margin: 4px 0; }
+  .sc-miss { color: var(--amber); }
+</style>
+<script>
+(function () {
+  var KINDS = [['hoursPerWeek', 'Hours per week'], ['moneyPerMonth', 'Money per month (+ in, − out)'], ['probability', 'Probability it happens (0-1)'],
+    ['weeks', 'Weeks it lasts'], ['freeHoursPerWeek', 'Free hours per week (shared only)']];
+  var SRC = ['user', 'record', 'url', 'file'], METRICS = { time: 'Weekly slack (h)', money: 'Money over horizon ($)', goals: 'Goals at risk' };
+  var SC = window.SC = { draft: null, draftFor: null, metric: 'time', evalId: null, ai: false, explained: {} };
+  var e = function (v) { return esc(v == null ? '' : v); };
+  var miss = function () { return '<span class="sc-miss">missing</span>'; };
+  var num = function (v, unit) { return v == null ? miss() : e((unit === '$' ? (v < 0 ? '−$' : '$') + Math.abs(v).toLocaleString() : v) + (unit && unit !== '$' ? ' ' + unit : '')); };
+  var src = function (s) { return (s || []).length ? s.map(function (x) { return e(x.kind + ': ' + x.ref); }).join('; ') : '<span class="sc-miss">unsourced</span>'; };
+
+  function list() {
+    return '<div class="os-row" style="margin-bottom:12px"><a class="os-btn primary" href="#/os/scenarios/new">New scenario</a></div>' +
+      '<p class="dim">Describe a choice as 2-4 options. Every assumption needs a source and can have a low / base / high range. Results are computed, not guessed: the same inputs always give the same numbers.</p>' +
+      OS.ui.view(OS.load('scenarios.list', {}), function (rows) {
+        if (!rows.length) return OS.ui.empty('No scenarios yet.');
+        return rows.map(function (s) {
+          return '<div class="sc-opt"><div class="os-row" style="justify-content:space-between"><a href="#/os/scenarios/view/' + e(s.id) + '"><b>' + e(s.title) + '</b></a>' +
+            (s.lastEvaluatedAt ? OS.ui.badge('evaluated ' + new Date(s.lastEvaluatedAt).toLocaleDateString(), 'ok') : OS.ui.badge('not evaluated', 'warn')) + '</div>' +
+            '<div class="dim">' + e(s.options.join(' vs ')) + ' · ' + e(s.horizonWeeks) + ' weeks</div></div>';
+        }).join('');
+      });
+  }
+
+  // ---------- editor (draft kept client-side; inputs use os-f- ids so repaints never steal focus) ----------
+  function blank(kind) { return { kind: kind || 'hoursPerWeek', label: '', base: null, low: null, high: null, sources: [{ kind: 'user', ref: 'entered on Scenarios page' }] }; }
+  function startDraft(id) {
+    if (SC.draftFor === (id || 'new') && SC.draft) return SC.draft;
+    if (!id) { SC.draftFor = 'new'; return SC.draft = { title: '', question: '', horizonWeeks: 12, baseline: [], options: [{ label: 'Option A', assumptions: [blank()] }, { label: 'Option B', assumptions: [blank()] }] }; }
+    var st = OS.load('scenarios.get', { id: id });
+    if (!st.data) return null;
+    SC.draftFor = id;
+    return SC.draft = JSON.parse(JSON.stringify(st.data));
+  }
+  function arow(path, a) {
+    var id = 'os-f-sc-' + path.replace(/\./g, '-'), on = function (f, n) { return ' oninput="SC.set(\'' + path + '\',\'' + f + '\',this.value' + (n ? ',1' : '') + ')"'; };
+    var numIn = function (f) { return '<label>' + f + '<input id="' + id + '-' + f + '" type="number" step="any" value="' + (a[f] == null ? '' : e(a[f])) + '"' + on(f, 1) + '></label>'; };
+    var s = a.sources[0] || { kind: 'user', ref: '' };
+    return '<div class="sc-arow os-form">' +
+      '<label>Kind<select id="' + id + '-kind" onchange="SC.set(\'' + path + '\',\'kind\',this.value)">' + KINDS.map(function (k) { return '<option value="' + k[0] + '"' + (k[0] === a.kind ? ' selected' : '') + '>' + e(k[1]) + '</option>'; }).join('') + '</select></label>' +
+      '<label>Label<input id="' + id + '-label" value="' + e(a.label) + '"' + on('label') + ' required></label>' +
+      numIn('base') + numIn('low') + numIn('high') +
+      '<label>Source<select id="' + id + '-sk" onchange="SC.set(\'' + path + '\',\'skind\',this.value)">' + SRC.map(function (k) { return '<option' + (k === s.kind ? ' selected' : '') + '>' + k + '</option>'; }).join('') + '</select></label>' +
+      '<label>Source ref<input id="' + id + '-sr" value="' + e(s.ref) + '"' + on('sref') + ' required></label>' +
+      '<button type="button" class="os-btn danger" aria-label="Remove assumption" onclick="SC.remove(\'' + path + '\')">✕</button></div>';
+  }
+  function editor(id) {
+    var d = startDraft(id);
+    if (!d) return OS.ui.view(OS.load('scenarios.get', { id: id }), function () { return ''; });
+    var sources = OS.ui.view(OS.load('scenarios.sources', {}), function (s) {
+      SC.src = s;
+      return '<div class="sc-opt"><b>From your OS (read-only)</b><div class="os-kv" style="margin-top:6px">' +
+        '<b>Calendar free time</b><span>' + (s.freeTime.missing ? '<span class="sc-miss">missing: ' + e(s.freeTime.missing) + '</span>' : e(s.freeTime.value + ' h/week · ' + s.freeTime.ref) +
+          ' <button type="button" class="os-btn" onclick="SC.useFree()">Use as shared free time</button>') + '</span>' +
+        '<b>Active goals</b><span>' + (s.goals.length ? e(s.goals.map(function (g) { return g.outcome; }).join(', ')) + ' <span class="dim">(used automatically)</span>' : '<span class="dim">none</span>') + '</span>' +
+        '<b>History snapshot</b><span>' + (s.history.missing ? '<span class="sc-miss">' + e(s.history.missing) + '</span>' : s.history.metrics.length ?
+          '<details><summary>' + e(s.history.metrics.length + ' values from ' + new Date(s.history.at).toLocaleDateString()) + ' (finances included when recorded)</summary><ul>' +
+          s.history.metrics.map(function (m) { return '<li>' + e(m.domain + ' · ' + m.name + ' = ' + m.value) + ' <span class="dim">source ref: ' + e(m.ref) + '</span></li>'; }).join('') + '</ul></details>'
+          : '<span class="dim">no numeric values</span>') + '</span></div>' +
+        '<p class="dim">Leave shared free time empty to use your calendar at evaluation time.</p></div>';
+    });
+    return '<form class="os-form" onsubmit="event.preventDefault();SC.save(this.querySelector(\'[type=submit]\'))">' +
+      '<label>Title<input id="os-f-sc-title" value="' + e(d.title) + '" oninput="SC.draft.title=this.value" required maxlength="120"></label>' +
+      '<label>The choice in one line<input id="os-f-sc-q" value="' + e(d.question) + '" oninput="SC.draft.question=this.value" maxlength="500"></label>' +
+      '<label>Horizon (weeks)<input id="os-f-sc-h" type="number" min="1" max="52" value="' + e(d.horizonWeeks) + '" oninput="SC.draft.horizonWeeks=+this.value"></label>' +
+      sources +
+      '<div class="sc-opt"><b>Shared assumptions</b> <span class="dim">(apply to every option: free time, existing commitments, rent…)</span>' +
+      d.baseline.map(function (a, j) { return arow('b.' + j, a); }).join('') +
+      '<button type="button" class="os-btn" onclick="SC.add(\'b\')">Add shared assumption</button></div>' +
+      d.options.map(function (o, i) {
+        return '<div class="sc-opt"><div class="os-row"><label style="flex:1">Option name<input id="os-f-sc-o' + i + '" value="' + e(o.label) + '" oninput="SC.draft.options[' + i + '].label=this.value" required></label>' +
+          (d.options.length > 2 ? '<button type="button" class="os-btn danger" onclick="SC.dropOption(' + i + ')">Remove option</button>' : '') + '</div>' +
+          o.assumptions.map(function (a, j) { return arow('o.' + i + '.' + j, a); }).join('') +
+          '<button type="button" class="os-btn" onclick="SC.add(\'o.' + i + '\')">Add assumption</button></div>';
+      }).join('') +
+      '<div class="os-row">' + (d.options.length < 4 ? '<button type="button" class="os-btn" onclick="SC.addOption()">Add option</button>' : '') +
+      '<button class="os-btn primary" type="submit">Save</button><a class="os-btn" href="#/os/scenarios' + (id ? '/view/' + e(id) : '') + '">Cancel</a></div></form>';
+  }
+  function at(path) { var p = path.split('.'); return p[0] === 'b' ? SC.draft.baseline[+p[1]] : SC.draft.options[+p[1]].assumptions[+p[2]]; }
+  SC.set = function (path, f, v, isNum) {
+    var a = at(path);
+    if (f === 'skind') a.sources[0].kind = v; else if (f === 'sref') a.sources[0].ref = v;
+    else a[f] = isNum ? (v === '' ? null : +v) : v;
+  };
+  SC.add = function (where) { var p = where.split('.'); (p[0] === 'b' ? SC.draft.baseline : SC.draft.options[+p[1]].assumptions).push(blank(p[0] === 'b' ? 'freeHoursPerWeek' : '')); OS.rerender(); };
+  SC.remove = function (path) { var p = path.split('.'); (p[0] === 'b' ? SC.draft.baseline : SC.draft.options[+p[1]].assumptions).splice(+p[p.length - 1], 1); OS.rerender(); };
+  SC.addOption = function () { SC.draft.options.push({ label: 'Option ' + 'ABCD'[SC.draft.options.length], assumptions: [blank()] }); OS.rerender(); };
+  SC.dropOption = function (i) { SC.draft.options.splice(i, 1); OS.rerender(); };
+  SC.useFree = function () {
+    var f = SC.src.freeTime;
+    SC.draft.baseline = SC.draft.baseline.filter(function (a) { return a.kind !== 'freeHoursPerWeek'; });
+    SC.draft.baseline.unshift({ kind: 'freeHoursPerWeek', label: 'Free time (calendar)', base: f.value, low: null, high: null, sources: [{ kind: 'record', ref: f.ref, at: SC.src.at }] });
+    OS.rerender();
+  };
+  SC.save = function (btn) {
+    var d = SC.draft;
+    OS.act(btn, function () {
+      return OS.call('scenarios.save', d).then(function (s) {
+        OS.invalidate('scenarios.'); SC.draft = null; SC.draftFor = null; location.hash = '#/os/scenarios/view/' + s.id;
+      });
+    });
+  };
+
+  // ---------- results ----------
+  function results(id) {
+    var sc = OS.load('scenarios.get', { id: id }), evs = OS.load('scenarios.evaluations', { id: id });
+    return OS.ui.view(sc, function (s) {
+      var head = '<div class="os-row" style="justify-content:space-between;margin-bottom:10px"><div><b>' + e(s.title) + '</b>' + (s.question ? '<div class="dim">' + e(s.question) + '</div>' : '') + '</div>' +
+        '<div class="os-row"><a class="os-btn" href="#/os/scenarios/edit/' + e(s.id) + '">Edit</a>' +
+        '<button class="os-btn primary" onclick="SC.evaluate(this,\'' + e(s.id) + '\')">Evaluate now</button>' +
+        (s.status === 'archived' ? '' : '<button class="os-btn" onclick="SC.archive(this)">Archive</button>') + '</div></div>';
+      return head + OS.ui.view(evs, function (list) {
+        if (!list.length) return OS.ui.empty('Not evaluated yet. Evaluation reads your calendar free time and active goals once and saves a snapshot.');
+        var ev = list.filter(function (x) { return x.id === SC.evalId; })[0] || list[0];
+        return snapshot(ev, s) + (list.length > 1 ? '<p class="dim">Earlier snapshots: ' + list.map(function (x) {
+          return '<a href="javascript:void 0" onclick="SC.evalId=\'' + e(x.id) + '\';OS.rerender()">' + e(new Date(x.at).toLocaleString()) + '</a>';
+        }).join(' · ') + '</p>' : '');
+      });
+    });
+  }
+  function snapshot(ev, s) {
+    var R = ev.results, col = function (f) { return R.map(function (o) { return '<td>' + f(o) + '</td>'; }).join(''); };
+    var row = function (label, f) { return '<tr><th scope="row">' + e(label) + '</th>' + col(f) + '</tr>'; };
+    var tbl = '<div class="os-tbl-wrap"><table class="os-tbl"><thead><tr><th>' + e(ev.inputs.horizonWeeks + '-week horizon') + '</th>' + R.map(function (o) { return '<th>' + e(o.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+      row('Probability', function (o) { return o.probability == null ? miss() : e(Math.round(o.probability * 100) + '%'); }) +
+      row('Hours this takes / week', function (o) { return num(o.optionHoursPerWeek, 'h'); }) +
+      row('Free hours / week', function (o) { return num(o.freeHoursPerWeek, 'h') + (o.freeSource ? '<div class="dim">' + e(o.freeSource) + '</div>' : ''); }) +
+      row('Slack / week', function (o) { return num(o.slackHoursPerWeek, 'h') + (o.overcommitted ? ' ' + OS.ui.badge('overcommitted', 'bad') : ''); }) +
+      row('Money / month', function (o) { return o.moneyPerMonth == null ? miss() + (o.moneyNote ? ' <span class="dim">' + e(o.moneyNote) + '</span>' : '') : num(o.moneyPerMonth, '$'); }) +
+      row('Money over horizon', function (o) { return num(o.moneyOverHorizon, '$'); }) +
+      row('Goals at risk', function (o) { return o.goalsAtRisk == null ? miss() : o.goalsAtRisk ? o.goals.atRisk.map(function (g) { return e(g.outcome + ' — ' + g.reason); }).join('<br>') : OS.ui.badge('none', 'ok'); }) +
+      row('Deadlines at risk', function (o) { return o.goals.deadlinesAtRisk == null ? miss() : o.goals.deadlinesAtRisk.length ? e(o.goals.deadlinesAtRisk.join(', ')) : '–'; }) +
+      row('Missing inputs', function (o) { return o.missing.length ? '<span class="sc-miss">' + e(o.missing.join(', ')) + '</span>' : '–'; }) +
+      '</tbody></table></div>';
+    var sens = '<div class="os-row" style="margin:14px 0 6px"><b>What swings the result most</b><label class="os-form" style="display:inline-block"><select id="os-f-sc-metric" aria-label="Metric" onchange="SC.metric=this.value;OS.rerender()">' +
+      Object.keys(METRICS).map(function (k) { return '<option value="' + k + '"' + (k === SC.metric ? ' selected' : '') + '>' + METRICS[k] + '</option>'; }).join('') + '</select></label></div>' +
+      '<div class="os-grid">' + R.map(function (o) {
+        var L = o.sensitivity[SC.metric];
+        return '<div class="sc-opt"><b>' + e(o.label) + '</b>' + (L.length ? '<ol class="sc-rank">' + L.map(function (x) {
+          return '<li>' + e(x.label) + (x.shared ? ' <span class="dim">(shared)</span>' : '') + ': ' + (x.swing == null ? miss() + ' <span class="dim">(another input is missing)</span>'
+            : x.swing === 0 ? '<span class="dim">no swing' + (x.low === x.high ? ' (no range entered)' : '') + '</span>'
+            : e(x.atLow + ' → ' + x.atHigh) + ' · swing <b>' + e(x.swing) + '</b>') + '</li>';
+        }).join('') + '</ol>' : OS.ui.empty('No assumptions with values.')) + '</div>';
+      }).join('') + '</div><p class="dim">One assumption at a time set to its low, then its high, with everything else at base.</p>';
+    var inputs = '<details><summary>Assumptions and sources used</summary>' + [{ label: 'Shared', assumptions: ev.inputs.baseline }].concat(ev.inputs.options).map(function (o) {
+      return o.assumptions.length ? '<div class="sc-opt"><b>' + e(o.label) + '</b><ul>' + o.assumptions.map(function (a) {
+        return '<li>' + e(a.label) + ': ' + (a.base == null ? miss() : e(a.base + (a.low !== a.high ? ' (' + a.low + ' – ' + a.high + ')' : ''))) + ' <span class="dim">· ' + src(a.sources) + '</span></li>';
+      }).join('') + '</ul></div>' : '';
+    }).join('') + '<p class="dim">Snapshot ' + e(ev.id) + ' · ' + e(new Date(ev.at).toLocaleString()) + ' · locked</p></details>';
+    var x = ev.explanation || SC.explained[ev.id];
+    var ai = '<div class="sc-opt"><label><input type="checkbox" id="os-f-sc-ai" class="sc-ai" style="width:auto"' + (SC.ai ? ' checked' : '') + ' onchange="SC.ai=this.checked;OS.rerender()"> Allow AI explanation (optional, uses your AI budget)</label>' +
+      (x ? (x.ok === false ? '<div class="os-err">' + e(x.error) + '</div>' : '<p>' + e(x.summary) + '</p><ul>' + x.points.map(function (p) { return '<li>' + e(p) + '</li>'; }).join('') + '</ul><p class="dim">AI text (' + e(x.model) + '), based only on the numbers above.</p>')
+        : SC.ai ? '<button class="os-btn" onclick="SC.explain(this,\'' + e(ev.id) + '\')">Explain these results</button>' : '') + '</div>';
+    return tbl + sens + inputs + ai;
+  }
+  SC.evaluate = function (btn, id) {
+    OS.act(btn, function () { return OS.call('scenarios.evaluate', { id: id }).then(function (ev) { SC.evalId = ev.id; OS.invalidate('scenarios.'); }); });
+  };
+  SC.archive = function (btn) {
+    var s = OS.load('scenarios.get', { id: location.hash.split('/').pop() }).data;
+    if (!s || !window.confirm('Archive "' + s.title + '"? Its snapshots stay.')) return;
+    OS.act(btn, function () { return OS.call('scenarios.save', Object.assign({}, s, { status: 'archived' })).then(function () { OS.invalidate('scenarios.'); location.hash = '#/os/scenarios'; }); });
+  };
+  SC.explain = function (btn, id) {
+    OS.act(btn, function () { return OS.call('scenarios.explain', { evaluationId: id, allowAI: true }).then(function (r) { SC.explained[id] = r; OS.invalidate('scenarios.evaluations'); }); });
+  };
+
+  OS.register({ id: 'scenarios', name: 'Scenarios', order: 45, render: function (sub, args) {
+    if (sub === 'new') return editor(null);
+    if (sub === 'edit' && args[0]) return editor(args[0]);
+    if (sub === 'view' && args[0]) return results(args[0]);
+    SC.draft = null; SC.draftFor = null;
+    return list();
+  } });
+}());
+</script>
+
+<style>
   .au-panel{min-width:0;overflow-wrap:anywhere;margin:12px 0;padding:15px;border:1px solid var(--line,#30404e);border-radius:9px}
   .au-panel h2,.au-panel h3{font-size:1rem;margin:0 0 12px}
   .au-panel .os-empty{color:var(--text)}
@@ -8990,6 +9176,19 @@ var TS = (function () {
       ],
       notes: [
         "Career uses your targets, skill evidence, milestones, internship applications, and calendar deadlines. Roadmaps and scenario comparisons work without an API key. You choose which activity to import."
+      ]
+    },
+    {
+      id: "scenarios", title: "Life scenarios",
+      question: "How do I compare a life choice, like internship A vs B?",
+      links: [["Open Scenarios","scenarios"],["New scenario","scenarios/new"]],
+      steps: [
+        "Click New scenario and describe 2 to 4 options. Give each assumption (hours per week, money per month, probability, weeks) a base value, an optional low and high, and a source.",
+        "Add shared assumptions such as free time or rent, or leave free time empty to use your calendar.",
+        "Click Evaluate now to compare the options side by side, then read which assumption swings the result most."
+      ],
+      notes: [
+        "Results are computed without AI and saved as locked snapshots. Missing values are shown as missing. The AI explanation is optional and off until you tick its box."
       ]
     },
     {
