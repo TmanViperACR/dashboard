@@ -386,7 +386,11 @@
   var URL_KEY = new URLSearchParams(location.search).get('k');
   // Used when the page is opened outside Apps Script (the home-screen app version).
   var EXEC_URL = 'https://script.google.com/macros/s/AKfycbynVbZGLAzsGWSHeaCHNPmdLozGUg36C6i9YigofyJ2N61ALCWSrTamHzbGjWVtGYYq/exec'; // Deploy > Manage deployments > Web app URL (ends in /exec)
-  var key = URL_KEY || store('get') || '';
+  // Sign-in switch, kept equal to SESSION_SIGNIN_ON in Code.gs. On: the key is traded once for a 30-day device session
+  // ('ps1.' token in storage 'dashSession'); off: the key itself is used and remembered, as before.
+  var SESSION_SIGNIN_ON = false;
+  var key = (SESSION_SIGNIN_ON && store('get', 0, 'dashSession')) || URL_KEY || store('get') || '';
+  var signInTried = false;
   var DATA = null;
   var NAME = 'Travis'; // your first name for the greeting
   var RANGE = 28; // days shown on platform graphs
@@ -421,11 +425,12 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   function icon(n) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (ICONS[n] || ICONS.folder) + '</svg>';
   }
-  function store(op, v) {
+  function store(op, v, name) {
+    name = name || 'dashKey';
     try {
-      if (op === 'get') return localStorage.getItem('dashKey');
-      if (op === 'set') localStorage.setItem('dashKey', v);
-      if (op === 'del') localStorage.removeItem('dashKey');
+      if (op === 'get') return localStorage.getItem(name);
+      if (op === 'set') localStorage.setItem(name, v);
+      if (op === 'del') localStorage.removeItem(name);
     } catch (e) { return null; } // shortcut: some phone browsers block storage here; use the ?k= link then
   }
   function esc(s) {
@@ -475,6 +480,31 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       .then(function (j) { if (j.ok) ok(); else fail(new Error(j.error)); })
       .catch(fail);
   }
+  // Trade the key for a device session once. Any failure (no storage, server switch off, session cap, offline) keeps
+  // today's key behaviour, so no client is locked out.
+  function signIn(done) {
+    signInTried = true;
+    store('set', '1', 'dashProbe'); // blocked storage would mint a new session on every load and fill the server's cap
+    if (store('get', 0, 'dashProbe') !== '1') return done();
+    store('del', 0, 'dashProbe');
+    var ok = function (s) {
+      store('set', s.token, 'dashSession');
+      if (store('get', 0, 'dashSession') !== s.token) return done();
+      store('del'); key = s.token; // the long-lived key no longer sits in this device's storage
+      // standalone pages drop ?k= from the address; the Apps Script page can't (its GET gate needs ?k= on every load)
+      if (URL_KEY && !(window.google && google.script) && history.replaceState) try {
+        var u = new URL(location.href); u.searchParams.delete('k'); history.replaceState(history.state, '', u.href);
+      } catch (e) { /* address kept */ }
+      done();
+    };
+    if (window.google && google.script && google.script.run) {
+      return google.script.run.withSuccessHandler(ok).withFailureHandler(function () { done(); }).sessionSignIn(key);
+    }
+    fetch(EXEC_URL, { method: 'POST', body: JSON.stringify({ key: key, action: 'signin' }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j.ok) ok(j.data); else done(); })
+      .catch(function () { done(); });
+  }
   function load() {
     if (!key) return showGate();
     // open instantly with the last data this device saw, then swap in fresh data when the server answers (6-12 s)
@@ -482,9 +512,18 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       var last = JSON.parse(localStorage.getItem('dashData') || 'null');
       if (last) { DATA = last; $('gate').hidden = true; $('app').hidden = false; $('dock').hidden = false; route(); settleIn(); }
     } catch (e) { /* no storage or bad copy: wait for the server */ }
-    fetchData(function (d) { store('set', key); DATA = d; try { localStorage.setItem('dashData', JSON.stringify(d)); } catch (e) { /* full: skip */ } $('gate').hidden = true; $('app').hidden = false; $('dock').hidden = false; route(); settleIn(); startPolling(); },
+    if (SESSION_SIGNIN_ON && !signInTried && key.indexOf('ps1.') !== 0) return signIn(load); // after the cached paint
+    fetchData(function (d) { store('set', key, SESSION_SIGNIN_ON && key.indexOf('ps1.') === 0 ? 'dashSession' : 'dashKey'); DATA = d; try { localStorage.setItem('dashData', JSON.stringify(d)); } catch (e) { /* full: skip */ } $('gate').hidden = true; $('app').hidden = false; $('dock').hidden = false; route(); settleIn(); startPolling(); },
       function (err) {
-        if (/Wrong key/.test(err.message)) { key = ''; store('del'); try { localStorage.removeItem('dashData'); } catch (e) { /* no storage */ } showGate('That key didn\'t work.'); }
+        if (/Wrong key/.test(err.message)) {
+          var wasSession = SESSION_SIGNIN_ON && key.indexOf('ps1.') === 0;
+          if (wasSession) { // expired or revoked: sign in again with the page's key if it has one, else ask
+            store('del', 0, 'dashSession'); signInTried = false;
+            if (URL_KEY) { key = URL_KEY; return load(); }
+          }
+          key = ''; store('del'); try { localStorage.removeItem('dashData'); } catch (e) { /* no storage */ }
+          showGate(wasSession ? 'Your sign-in expired. Enter your key to sign in again.' : 'That key didn\'t work.');
+        }
         else { if ($('app').hidden) showGate('Error: ' + err.message); $('updated').innerHTML = '<span class="dot" style="background:var(--red);box-shadow:0 0 10px var(--red)"></span>' + esc('Couldn\'t refresh: ' + err.message); }
       });
   }
@@ -4024,23 +4063,8 @@ var AUPage = {
     location.hash='#/os/automation/editor'; OS.rerender();
   },
   starter:function (i,btn) {
-    var t=AUPage.templates[i];
-    if(t.starterId==='weekly'){
-      OS.ui.modal(t.name,OS.ui.form('au-starter', [
-        {name:'to',label:'Gmail draft recipient',type:'email',required:true}
-      ],'Create draft','AUPage.submitStarter(this,'+i+')'));
-      return;
-    }
-    return AUPage.createStarter(btn,i);
-  },
-  submitStarter:function (form,i) {
-    return AUPage.createStarter(form.querySelector('[type=submit]'),i,OS.ui.read(form.id).to);
-  },
-  createStarter:function (btn,i,to) {
     return OS.act(btn,function(){
-      var args={starterId:AUPage.templates[i].starterId};
-      if(to)args.to=to;
-      return AUPage.call('createStarter',args).then(function(w){
+      return AUPage.call('createStarter',{starterId:AUPage.templates[i].starterId}).then(function(w){
         OS.ui.close(); OS.invalidate('automation.'); AUPage.current=null;
         location.hash='#/os/automation/editor/'+encodeURIComponent(w.id); OS.rerender();
       });
@@ -4063,6 +4087,7 @@ var AUPage = {
         var type=fields[k], val=node.config[k], options=cat.enums[type], field, helper='';
         if (type==='triggerType') options=Object.keys(cat.triggers);
         if (type==='actionType') options=Object.keys(cat.actions);
+        if (type==='actionType' && val && !cat.actions[val]) helper='Blocked: "' + val + '" is an outbound action and outbound actions are turned off. This step will not run; choose another action or delete it.';
         if (type==='weekday') {options=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday']; helper='Leave blank to run daily.';}
         if (type==='optionalDate') helper=k==='on'?'Optional single run date.':'Optional date on which the schedule stops.';
         if (type==='optionalPath') helper='Optional field from the previous node to append to the notification.';
