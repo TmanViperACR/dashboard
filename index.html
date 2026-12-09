@@ -2789,16 +2789,21 @@ var ResearchUI = (function () {
   };
   function experiments(data,id,compareId) {
     var intro = '<div class="os-row"><h2>Experiments</h2>' + button('Record experiment',action('record')) + '</div>';
-    if (!id) return intro + table('runs',data.experiments,[col('title','Experiment',function (v,r) { return link('experiments',r.id,v); }),
+    if (!id) return intro + table('runs',data.experiments,[col('id','Compare',function (v,r) {
+        return '<input type="checkbox" aria-label="' + esc('Compare ' + r.title) + '"' + (picked.indexOf(v) >= 0 ? ' checked' : '') + ' onchange="' + esc('ResearchUI.pick(' + JSON.stringify(v) + ',this.checked)') + '">';
+      }),col('title','Experiment',function (v,r) { return link('experiments',r.id,v); }),
       col('resultType','Result type',badge),col('projectId','Project',function (v) {
         var p = data.projects.find(function (row) { return row.id === v; });
         return link('projects',v,p && p.name);
-      }),col('date','Date',function (v,r) { return esc(v || OS.ui.when(r.created)); })],'Record a completed run to see metrics and integrity checks.');
+      }),col('date','Date',function (v,r) { return esc(v || OS.ui.when(r.created)); })],'Record a completed run to see metrics and integrity checks.') +
+      (data.experiments.length > 1 ? '<div class="os-row">' + button('Compare selected',action('compare')) + '<span class="dim" role="status" id="rl-pick-status">' +
+        esc(picked.length ? picked.length + ' selected (2–4)' : 'Tick 2–4 experiments, from any project.') + '</span></div>' : '');
     return OS.ui.view(OS.load('research.experiment',{id:id}),function (r) {
       var picker = '<div class="os-form"><label>Compare experiment<select onchange="location.hash=this.value">' +
         ['<option value="' + href('experiments',r.id) + '">No comparison</option>'].concat(data.experiments.filter(function (row) { return row.id !== r.id; })
           .map(function (row) { return '<option value="' + esc(href('experiments',r.id,row.id)) + '"' + (row.id === compareId ? ' selected' : '') + '>' +
-            esc(row.title + ' · ' + row.resultType) + '</option>'; })).join('') + '</select></label></div>';
+            esc(row.title + ' · ' + row.resultType) + '</option>'; })).join('') + '</select></label>' +
+          (compareId ? '<a class="os-btn" href="' + esc(href('compare',r.id + ',' + compareId)) + '">Compare all fields side by side</a>' : '') + '</div>';
       var contents = function (other) { return section('Performance',metrics(r,other) + charts(r,other)); };
       return '<div class="os-row"><h2>' + esc(r.title) + ' ' + badge(r.resultType) + '</h2><div class="os-row">' +
         (r.supersededBy ? link('experiments',r.supersededBy,'View corrected version') : button('Record correction',action('record',r.projectId,r.id))) +
@@ -2814,6 +2819,37 @@ var ResearchUI = (function () {
               '</summary><pre class="os-pre">' + esc(JSON.stringify(r[key],null,2)) + '</pre></details>';
           }).join('') + '<p><a href="' + href('integrity') + '">Open integrity reviews</a></p>');
     });
+  }
+  var picked = [];
+  api.pick = function (id, on) {
+    picked = picked.filter(function (x) { return x !== id; }).concat(on ? [id] : []);
+    var s = document.getElementById('rl-pick-status');
+    if (s) s.textContent = picked.length + ' selected (2–4)';
+  };
+  api.compare = function () {
+    var s = document.getElementById('rl-pick-status');
+    if (picked.length < 2 || picked.length > 4) { if (s) s.textContent = 'Select 2 to 4 experiments to compare (' + picked.length + ' selected).'; return; }
+    location.hash = href('compare',picked.join(','));
+  };
+  function cell(v) { return v == null ? '<span class="dim">—</span>' : esc(typeof v === 'number' ? Number(v.toFixed(6)).toLocaleString() : String(v)); }
+  // Read-only: experiments are locked, so this view has no edit actions.
+  function comparison(c) {
+    var rows = c.rows.map(function (r) {
+      var row = { group:r.group, field:r.field, differs:r.differs ? 'differs' : 'same' };
+      r.values.forEach(function (v,i) { row['v' + i] = v; });
+      return row;
+    });
+    var cols = [col('group','Section'),col('field','Field'),col('differs','',function (v) { return v === 'differs' ? OS.ui.badge('differs','warn') : ''; })]
+      .concat(c.experiments.map(function (e,i) {
+        return col('v' + i,e.title + ' · ' + e.projectName,function (v,row) { return row.differs === 'differs' ? '<strong>' + cell(v) + '</strong>' : cell(v); });
+      }));
+    var heads = c.experiments.map(function (e) {
+      return '<li>' + link('experiments',e.id,e.title) + ' ' + badge(e.resultType) + ' · ' + link('projects',e.projectId,e.projectName) +
+        (e.supersededBy ? ' · <span class="dim">superseded by ' + link('experiments',e.supersededBy,e.supersededBy) + '</span>' : '') + '</li>';
+    }).join('');
+    return '<div class="os-row"><h2>Compare experiments</h2><a class="os-btn" href="' + esc(href('experiments')) + '">Back to experiments</a></div>' +
+      '<ol>' + heads + '</ol><p class="dim" role="status">' + c.differing + ' of ' + c.rows.length + ' fields differ' + (c.truncated ? ' (first 400 fields shown)' : '') +
+      '. Locked records, read only. Sort by the empty column to group the differences.</p>' + table('compare',rows,cols,'These experiments have no recorded fields.');
   }
   function projectReport(report) {
     if (!report.experiments.length) return OS.ui.empty('Record an experiment to compare results and generate a report.');
@@ -2913,7 +2949,23 @@ var ResearchUI = (function () {
       table('knowledge',data.knowledge,[col('title','Entry',function (v,r) { return link('knowledge',r.id,v); }),col('kind','Type'),col('source','Source')],'Save a note, paper, finding or repository reference.');
   }
   // Remote runs (contract 7): hypothesis = project, recipe = one an online worker advertised, params = that recipe's fields. Only an approval is created here.
-  var remoteRecipe = '', remoteShown = '';
+  var remoteRecipe = '', remoteShown = '', remoteSpec = null;
+  // Inline check with the same rules as rrValidate_ (os_research_remote.gs); the server and the worker check again.
+  function remoteCheck(recipe, params) {
+    if (!recipe) return 'No recipe is advertised.';
+    var spec = recipe.params || {}, c = recipe.constraints || {}, keys = Object.keys(spec);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i], v = params[k], label = spec[k].label || k;
+      if (v == null || v === '') { if (spec[k].required) return label + ' is required.'; continue; }
+      if (spec[k].type !== 'date') return label + ': unsupported parameter type.';
+      if (!/^\d{4}-\d\d-\d\d$/.test(v) || isNaN(Date.parse(v + 'T00:00:00Z')) || new Date(v + 'T00:00:00Z').toISOString().slice(0,10) !== v) return label + ' must be a real date.';
+    }
+    if (c.fromNotAfterTo && params.from > params.to) return 'The start date must not be after the end date.';
+    if (c.maxSpanDays && (Date.parse(params.to) - Date.parse(params.from)) / 86400000 > c.maxSpanDays) return 'The range is longer than ' + c.maxSpanDays + ' days.';
+    if (c.toBeforeTodayIn && params.to >= new Intl.DateTimeFormat('en-CA',{ timeZone:c.toBeforeTodayIn }).format(new Date())) return 'The end date must be a past session.';
+    return '';
+  }
+  api.remoteCheck = remoteCheck;
   function remote(data) {
     var recipe = data.recipes.filter(function (r) { return r.id === remoteRecipe; })[0] || data.recipes[0];
     remoteShown = recipe ? recipe.id : '';
@@ -2928,12 +2980,20 @@ var ResearchUI = (function () {
       })),'Request run (needs your approval)','ResearchUI.requestRun(event)');
     var c = recipe && recipe.constraints || {};
     var limits = recipe ? '<p class="dim">' + esc([c.maxSpanDays ? 'Up to ' + c.maxSpanDays + ' days' : '', c.toBeforeTodayIn ? 'last day must be in the past' : ''].filter(Boolean).join(' · ')) +
-      '. The worker checks the parameters again and runs only its own allow-listed recipe; nothing runs until you approve.</p>' : '';
+      '. The worker checks the parameters again and runs only its own allow-listed recipe; nothing runs until you approve.</p>' +
+      '<p id="rl-remote-err" role="alert" class="os-err"></p>' : '';
+    remoteSpec = recipe || null;
     var pending = data.pending.length ? '<h3>Requests</h3>' + table('remote-pending',data.pending,[col('summary','Request'),col('status','Status'),col('error','Error'),
       col('approvalId','',function (v,r) { return r.status === 'pending' ? button('Approve',"ResearchUI.approveRun(this," + JSON.stringify(v) + ",true)") + button('Reject',"ResearchUI.approveRun(this," + JSON.stringify(v) + ",false)") : ''; })],'No requests.') : '';
-    var runs = '<h3>Runs</h3>' + table('remote-runs',data.runs,[col('recipe','Recipe'),col('params','Parameters',function (v) { return esc(JSON.stringify(v || {})); }),
-      col('status','Status'),col('worker','Worker'),col('error','Error'),
-      col('experimentId','Result',function (v,r) { return v ? '<a href="' + esc(r.href) + '">Experiment</a>' : '<span class="dim">' + esc((r.log || []).map(function (l) { return l.m; }).join(' · ')) + '</span>'; })],
+    var runs = '<h3>Run queue</h3>' + table('remote-runs',data.runs,[col('at','Queued',function (v) { return esc(OS.ui.when(v)); }),
+      col('projectName','Project',function (v,r) { return link('projects',r.hypothesisId,v || r.hypothesisId); }),col('recipe','Recipe'),
+      col('params','Parameters',function (v) { return esc(Object.keys(v || {}).map(function (k) { return k + ' ' + v[k]; }).join(', ')); }),
+      col('status','Status',function (v) { return OS.ui.badge(v,v === 'failed' ? 'warn' : 'info'); }),
+      col('attempts','Attempts',function (v,r) { return esc(v + (r.maxAttempts ? ' / ' + r.maxAttempts : '')); }),col('worker','Worker'),
+      col('error','Last log',function (v,r) {
+        return (v ? '<div>' + esc(v) + '</div>' : '') + (r.log || []).map(function (l) { return '<div class="dim">' + esc(l.m) + '</div>'; }).join('');
+      }),
+      col('experimentId','Result',function (v,r) { return v ? '<a href="' + esc(r.href) + '">Experiment</a>' : '<span class="dim">—</span>'; })],
       'No approved runs yet.');
     return '<div class="os-row"><h2>Remote runs</h2></div>' + form + limits + pending + runs;
   }
@@ -2941,6 +3001,9 @@ var ResearchUI = (function () {
     var values = OS.ui.read('rl-remote'), params = {};
     if (values.recipeId !== remoteShown) { remoteRecipe = values.recipeId; OS.rerender(); return; } // recipe changed: show its fields first
     Object.keys(values).forEach(function (k) { if (k.indexOf('p_') === 0 && values[k] !== '') params[k.slice(2)] = values[k]; });
+    var problem = remoteCheck(remoteSpec,params), err = document.getElementById('rl-remote-err');
+    if (err) err.textContent = problem;
+    if (problem) return;
     var btn = event.target.querySelector('button[type=submit]');
     OS.act(btn,function () {
       return OS.call('research.requestRun',{hypothesisId:values.hypothesisId,recipeId:values.recipeId,params:params}).then(function () {
@@ -2954,11 +3017,12 @@ var ResearchUI = (function () {
     });
   };
   function render(sub,args) {
-    sub = Object.prototype.hasOwnProperty.call(tabs,sub) ? sub : 'projects';
+    sub = Object.prototype.hasOwnProperty.call(tabs,sub) || sub === 'compare' ? sub : 'projects';
     var id = args[0] ? decodeURIComponent(args[0]) : '', compare = args[1] ? decodeURIComponent(args[1]) : '';
     var nav = '<nav class="os-nav" aria-label="Research Lab">' + Object.keys(tabs).map(function (key) {
-      return '<a href="' + href(key) + '"' + (key === sub ? ' class="on" aria-current="page"' : '') + '>' + tabs[key] + '</a>';
+      return '<a href="' + href(key) + '"' + (key === sub || (sub === 'compare' && key === 'experiments') ? ' class="on" aria-current="page"' : '') + '>' + tabs[key] + '</a>';
     }).join('') + '</nav>';
+    if (sub === 'compare') return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.compare',{ids:id.split(',').filter(Boolean)}),comparison) + '</div>';
     if (sub === 'remote') return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.remoteRuns',{}),remote) + '</div>';
     return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.workspace',{section:sub}),function (data) {
       if (sub === 'projects') return projects(data,id);
