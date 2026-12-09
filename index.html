@@ -2176,6 +2176,18 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return r.approvalId ? '<a class="os-btn" href="#/os/agents/approvals">See approval</a>' : '';
     }
 
+    function hm(ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+    function dayPlanHtml(p) {
+      if (!p) return '';
+      if (p.error) return '<div class="card"><h3 class="label">Today\'s plan</h3><div class="os-err">Plan unavailable: ' + esc(p.error) + '</div></div>';
+      return '<div class="card"><h3 class="label">Today\'s plan (' + p.plannedMinutes + ' of ' + p.freeMinutes + ' free min)</h3>' +
+        (p.items.length ? '<ol>' + p.items.map(function (i) {
+          return '<li><b>' + esc(hm(i.start) + '–' + hm(i.end)) + '</b> ' + (i.href ? '<a href="' + esc(i.href) + '">' + esc(i.title) + '</a>' : esc(i.title)) +
+            (i.kind === 'study' ? ' ' + OS.ui.badge('saved study session', 'info') : '') + '</li>';
+        }).join('') + '</ol>' : OS.ui.empty('Nothing fits today: no free block of 30+ minutes left, or nothing is open.')) +
+        (p.unplaced && p.unplaced.length ? '<div class="dim" style="font-size:12px">Does not fit today: ' + p.unplaced.map(function (u) { return esc(u.title); }).join(' · ') + '</div>' : '') +
+        '<div class="dim" style="font-size:12px">' + esc(p.basis) + '</div></div>';
+    }
     function briefView() {
       return OS.ui.view(OS.load('agents.executive', {}), function (x) {
         var head = '<div class="os-row" style="margin:10px 0">' +
@@ -2188,7 +2200,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         var conf = (x.conflicts || []).length ? '<div class="card"><h3 class="label">Possible conflicts</h3>' + x.conflicts.map(function (c) { return '<div class="ag-rec">' + esc(c.text) + '</div>'; }).join('') + '</div>' : '';
         var top = '<div class="card"><h3 class="label">Today\'s priorities (' + x.top.length + ' of ' + x.total + ' open)</h3>' +
           (x.top.length ? x.top.map(function (r) { return recHtml(r, recButtons(r)); }).join('') : OS.ui.empty('No open recommendations. Run the Chief of Staff to check every source.')) + '</div>';
-        return head + stats + conf + top + briefingList();
+        return head + stats + conf + dayPlanHtml(x.plan) + top + briefingList();
       });
     }
     function briefingList() {
@@ -2201,6 +2213,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         return '<details class="ag-rec"><summary><b>' + esc(b.kind === 'weekly' ? 'Weekly review' : 'Daily briefing') + '</b> · ' + esc(when(b.created)) + '</summary>' + w +
           (b.freeTime ? '<div>' + esc(b.freeTime) + '</div>' : '') +
           '<ol>' + b.priorities.map(function (p) { return '<li>' + (p.href ? '<a href="' + esc(p.href) + '">' + esc(p.title) + '</a>' : esc(p.title)) + '</li>'; }).join('') + '</ol>' +
+          (b.plan && b.plan.items && b.plan.items.length ? '<div><b>Day plan:</b> ' + b.plan.items.map(function (i) { return esc(hm(i.start) + ' ' + i.title); }).join(' · ') + '</div>' : '') +
           (b.deadlines.length ? '<div><b>Dated items this week:</b> ' + b.deadlines.map(function (d) { return esc(d.title); }).join(' · ') + '</div>' : '') +
           (b.ai ? '<div><b>AI interpretation</b> (each line cites its records): <ul>' + b.ai.map(function (c) { return '<li>' + esc(c.text) + ' <span class="dim">[' + esc(c.ids.join(', ')) + ']</span></li>'; }).join('') + '</ul></div>' : '') +
           '</details>';
@@ -2273,11 +2286,11 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return OS.ui.view(OS.load('agents.approvals', {}), function (list) {
         return '<p class="dim" style="font-size:13px">These come from recommendations you accepted. Nothing below runs until you approve it.</p><div class="card">' +
           (list.length ? list.map(function (a) {
-            var p = a.payload || {}, args = p.args || {};
+            var p = a.payload || {};
             return '<div class="ag-rec"><div class="t">' + esc(a.summary) + '</div>' +
-              (p.fn === 'agents.createDraft' ? '<div class="os-pre">Gmail draft (not sent)\nTo: ' + esc(args.to) + '\nSubject: ' + esc(args.subject) + '\n\n' + esc(args.body) + '</div>' : '<div class="dim">' + esc(p.fn || a.kind) + '</div>') +
+              '<div class="dim">' + esc(p.fn || a.kind) + '</div>' +
               '<div class="ag-meta">' + OS.ui.badge(a.status, a.status === 'done' ? 'ok' : a.status === 'pending' ? 'warn' : a.status === 'failed' ? 'bad' : '') + '<span>' + esc(when(a.created)) + ' · ' + esc(a.requestedBy) + '</span>' +
-              (a.result && a.result.draftId ? '<span>Gmail draft created (' + esc(a.result.draftId) + ')</span>' : '') + (a.error ? '<span class="os-err">' + esc(a.error) + '</span>' : '') + '</div>' +
+              (a.error ? '<span class="os-err">' + esc(a.error) + '</span>' : '') + '</div>' +
               (a.status === 'pending' ? '<div class="os-row"><button class="os-btn primary" onclick="AGV.approve(this,\'' + esc(a.id) + '\',true)">Approve</button><button class="os-btn" onclick="AGV.approve(this,\'' + esc(a.id) + '\',false)">Reject</button></div>' : '') + '</div>';
           }).join('') : OS.ui.empty('No agent proposals yet. Accept a recommendation that proposes an action to see it here.')) + '</div>';
       });
@@ -2473,7 +2486,7 @@ function osModuleDialog(title, html) {
 
 var ResearchUI = (function () {
   var api = {};
-  var tabs = { projects:'Projects', experiments:'Experiments', strategies:'Strategies', datasets:'Datasets', integrity:'Integrity', knowledge:'Knowledge' };
+  var tabs = { projects:'Projects', experiments:'Experiments', strategies:'Strategies', datasets:'Datasets', integrity:'Integrity', knowledge:'Knowledge', remote:'Remote runs' };
   var projectFields = {
     name:'Project name', objective:'Objective', question:'Research question', hypothesis:'Hypothesis', background:'Background', methodology:'Methodology',
     expectedOutcome:'Expected outcome', successCriteria:'Success criteria', datasets:'Dataset references', repos:'Repositories', notes:'Notes',
@@ -2899,12 +2912,54 @@ var ResearchUI = (function () {
       note + hits +
       table('knowledge',data.knowledge,[col('title','Entry',function (v,r) { return link('knowledge',r.id,v); }),col('kind','Type'),col('source','Source')],'Save a note, paper, finding or repository reference.');
   }
+  // Remote runs (contract 7): hypothesis = project, recipe = one an online worker advertised, params = that recipe's fields. Only an approval is created here.
+  var remoteRecipe = '', remoteShown = '';
+  function remote(data) {
+    var recipe = data.recipes.filter(function (r) { return r.id === remoteRecipe; })[0] || data.recipes[0];
+    remoteShown = recipe ? recipe.id : '';
+    var form = !data.recipes.length ? OS.ui.empty('No worker is online, or it advertises no recipes. Runs can be requested once a worker has sent a heartbeat in the last 5 minutes.') :
+      !data.projects.length ? OS.ui.empty('Create a project first: a run records its result as an experiment on that project.') :
+      OS.ui.form('rl-remote',[
+        {name:'hypothesisId',label:'Hypothesis (project)',type:'select',options:data.projects.map(function (p) { return {value:p.id,label:p.name + (p.hypothesis ? ' · ' + p.hypothesis.slice(0,80) : '')}; })},
+        {name:'recipeId',label:'Recipe (advertised by the worker)',type:'select',value:recipe.id,options:data.recipes.map(function (r) { return {value:r.id,label:r.label + ' (' + r.id + '@' + r.version + ')'}; })}
+      ].concat(Object.keys(recipe.params).map(function (k) {
+        var p = recipe.params[k];
+        return {name:'p_' + k,label:p.label || k,type:p.type === 'date' ? 'date' : 'text',required:!!p.required};
+      })),'Request run (needs your approval)','ResearchUI.requestRun(event)');
+    var c = recipe && recipe.constraints || {};
+    var limits = recipe ? '<p class="dim">' + esc([c.maxSpanDays ? 'Up to ' + c.maxSpanDays + ' days' : '', c.toBeforeTodayIn ? 'last day must be in the past' : ''].filter(Boolean).join(' · ')) +
+      '. The worker checks the parameters again and runs only its own allow-listed recipe; nothing runs until you approve.</p>' : '';
+    var pending = data.pending.length ? '<h3>Requests</h3>' + table('remote-pending',data.pending,[col('summary','Request'),col('status','Status'),col('error','Error'),
+      col('approvalId','',function (v,r) { return r.status === 'pending' ? button('Approve',"ResearchUI.approveRun(this," + JSON.stringify(v) + ",true)") + button('Reject',"ResearchUI.approveRun(this," + JSON.stringify(v) + ",false)") : ''; })],'No requests.') : '';
+    var runs = '<h3>Runs</h3>' + table('remote-runs',data.runs,[col('recipe','Recipe'),col('params','Parameters',function (v) { return esc(JSON.stringify(v || {})); }),
+      col('status','Status'),col('worker','Worker'),col('error','Error'),
+      col('experimentId','Result',function (v,r) { return v ? '<a href="' + esc(r.href) + '">Experiment</a>' : '<span class="dim">' + esc((r.log || []).map(function (l) { return l.m; }).join(' · ')) + '</span>'; })],
+      'No approved runs yet.');
+    return '<div class="os-row"><h2>Remote runs</h2></div>' + form + limits + pending + runs;
+  }
+  api.requestRun = function (event) {
+    var values = OS.ui.read('rl-remote'), params = {};
+    if (values.recipeId !== remoteShown) { remoteRecipe = values.recipeId; OS.rerender(); return; } // recipe changed: show its fields first
+    Object.keys(values).forEach(function (k) { if (k.indexOf('p_') === 0 && values[k] !== '') params[k.slice(2)] = values[k]; });
+    var btn = event.target.querySelector('button[type=submit]');
+    OS.act(btn,function () {
+      return OS.call('research.requestRun',{hypothesisId:values.hypothesisId,recipeId:values.recipeId,params:params}).then(function () {
+        OS.invalidate('research.remoteRuns'); OS.invalidate('agents.'); OS.invalidate('core.approvals');
+      });
+    });
+  };
+  api.approveRun = function (btn, id, yes) {
+    OS.act(btn,function () {
+      return OS.call('core.approve',{id:id,approve:yes}).then(function () { OS.invalidate('research.remoteRuns'); OS.invalidate('core.'); });
+    });
+  };
   function render(sub,args) {
     sub = Object.prototype.hasOwnProperty.call(tabs,sub) ? sub : 'projects';
     var id = args[0] ? decodeURIComponent(args[0]) : '', compare = args[1] ? decodeURIComponent(args[1]) : '';
     var nav = '<nav class="os-nav" aria-label="Research Lab">' + Object.keys(tabs).map(function (key) {
       return '<a href="' + href(key) + '"' + (key === sub ? ' class="on" aria-current="page"' : '') + '>' + tabs[key] + '</a>';
     }).join('') + '</nav>';
+    if (sub === 'remote') return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.remoteRuns',{}),remote) + '</div>';
     return '<div class="rl-workspace">' + nav + OS.ui.view(OS.load('research.workspace',{section:sub}),function (data) {
       if (sub === 'projects') return projects(data,id);
       if (sub === 'experiments') return experiments(data,id,compare);
