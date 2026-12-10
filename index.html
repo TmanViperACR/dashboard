@@ -318,6 +318,7 @@
   .db-earn { margin-top: 12px; font-size: 13px; color: var(--muted); }
   /* martingale ladder board (2026-12-09): 10 columns, each a 4-rung ladder 1x / 2.4x / 5x / 11x; the next column is outlined */
   .lad { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .lad.lad-solo { margin-top: 0; padding-top: 0; border-top: 0; }
   .lad-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
   .lad-top .s { font-size: 13px; color: var(--muted); }
   .lad-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
@@ -792,6 +793,8 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     if (r && LIVE_RH) r.innerHTML = rhLive(LIVE_RH.s, LIVE_RH.b, LIVE_RH.st);
     var db = $('live-dipbuy');
     if (db) repaintKeepingMeters(db, dipbuyCard());
+    var lc = $('live-ladder');
+    if (lc) lc.innerHTML = ladderCard();
     var a = liveAccount(), val = document.querySelector('a.tile.live-rh-tile .val');
     if (val && a && a.profit != null) { val.firstChild.nodeValue = money(a.profit); val.setAttribute('data-k', 'tile'); val.setAttribute('data-v', a.profit); }
     document.querySelectorAll('[data-k]').forEach(function (e) {
@@ -990,6 +993,10 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
                   ['Add (AQ3–5)', 0.225, 1.5]];
   var LAD_CALLS = [['Call, AQ3', 0.03, 1.5], ['Call, AQ4', 0.02, 1.5], ['Call, AQ5', 0.03, 1.5], ['Call, A+', 0.20, 0.40]];   // A+ calls: 40% a day
   function xm(m) { return (m % 1 ? m.toFixed(1) : m) + '×'; }
+  function ladderCard() {
+    var L = DATA.dipbuy && DATA.dipbuy.ladder;
+    return card('Dip Buy V4 · martingale table', L ? ladderBoard(L).replace('<div class="lad">', '<div class="lad lad-solo">') : empty('Waiting for the alert server to send the table.'), 'violet');
+  }
   function ladderBoard(L) {
     if (!L) return '';
     if (L.error) return '<div class="lad"><div class="db-sub">Your martingale table</div>' + empty('Could not read the table: ' + L.error) + '</div>';
@@ -1021,7 +1028,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       '<div class="lad-size"><div><div class="db-sub">Next bet sizes (% of account' + (eq ? ', $ at today\'s value' : '') + ')</div><table>' + shares + calls + '</table>' +
       '<div class="lad-note">This is your own table: every Dip Buy trade you make in Robinhood (shares, or a call) takes the next column, in the order you open them; ' +
       'a trade counts when you open it within 5 days of a V4 touch alert on that stock. Its size is the plan size × that column\'s step. When you close it, a loss moves the column up a rung ' +
-      '(1× → 2.4× → 5× → 11×); a win puts it back to 1×; a loss at 11× also resets it. The table updates from your Robinhood emails every 30 minutes. Extra size is trimmed ' +
+      '(1× → 2.4× → 5× → 11×); a win puts it back to 1×; a loss at 11× also resets it. The table updates from your Robinhood emails every time you open the dashboard. Extra size is trimmed ' +
       'to fit 200% of the account for shares (margin), 150% for adds and calls, so the alert\'s own number is the one to use. A+ calls stay within 40% a day.</div></div>' +
       '<div><div class="db-sub">Recent results</div>' + rows(recent, 'No closed Dip Buy trades yet.') + '</div></div></div>';
   }
@@ -1353,7 +1360,9 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     }).join('') + '</div>' : '';
     if (st) head = pageHead(st.name, 'Home / ' + s.name + ' /', '#/' + s.id);
     head += tabsHtml;
-    if (!b.days.length) return head + card('No entries yet', '<div class="muted">Download your Robinhood account activity CSV and drop it on "Import Robinhood.cmd" in the Dashboard folder.</div>') + tasksBody(s);
+    var showLad = !st || /dip/i.test(st.name || st.id || '');
+    var lad = showLad ? '<div id="live-ladder" style="margin-bottom:16px">' + ladderCard() + '</div>' : '';
+    if (!b.days.length) return head + lad + card('No entries yet', '<div class="muted">Download your Robinhood account activity CSV and drop it on "Import Robinhood.cmd" in the Dashboard folder.</div>') + tasksBody(s);
     var months = {};
     b.days.forEach(function (x) { (months[x.d.slice(0, 7)] = months[x.d.slice(0, 7)] || {})[x.d] = x; });
     // Every month from the first trade through this month shows up, even with no trades yet.
@@ -1371,7 +1380,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       return '<div class="cal-month"><div class="cal-head"><span>' + esc(first.toLocaleDateString([], { month: 'long', year: 'numeric' })) + '</span>' +
         '<span class="' + (tot >= 0 ? 'pos' : 'neg') + '">' + money(tot) + '</span></div><div class="cal-grid">' + cells + '</div></div>';
     }).join('');
-    return head + '<div id="live-rh">' + rhLive(s, b, st) + '</div><div id="live-kalshi" style="margin-bottom:16px">' + kalshiCard() + '</div><div class="grid2">' +
+    return head + lad + '<div id="live-rh">' + rhLive(s, b, st) + '</div><div id="live-kalshi" style="margin-bottom:16px">' + kalshiCard() + '</div><div class="grid2">' +
       card('Profit over time', signed(b.days.map(function (x) { return { d: x.d, v: x.c }; }), 'line', { y: 'Running profit ($)', fmt: money })) +
       card('Daily net', signed(b.days.map(function (x) { return { d: x.d, v: x.n }; }), 'bars', { y: 'Net per day ($)', fmt: money })) + '</div>' +
       (!st && strats.length > 1 ? card('Profit by strategy', multiLine(strats.map(function (x, i) {
