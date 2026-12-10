@@ -1012,7 +1012,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var calls = LAD_CALLS.map(function (p) { return line(p[0], p[1], after.mult, p[2]); }).join('');
     var recent = (L.recent || []).map(function (t) {
       return { title: 'Col ' + t.col + ' · ' + t.sym + ' ' + (t.kind === 'call' ? 'call' : 'shares') + ' at ' + xm(t.mult),
-               sub: 'Closed ' + short(t.exit + 'T12:00') + ' (' + (t.ret >= 0 ? 'win' : 'loss') + '); column ' + t.col + ' is now ' + xm(t.after) + '.',
+               sub: 'Closed ' + short(t.exit + 'T12:00') + ' (' + (t.ret >= 0 ? 'win' : 'loss') + '); column ' + t.col + ' is now ' + xm(t.after) + '.' + (t.note ? ' Note: ' + t.note + '.' : ''),
                right: (t.ret >= 0 ? '+' : '') + (t.ret * 100).toFixed(1) + '%', tone: t.ret >= 0 ? 'ok' : 'bad' };
     });
     return '<div class="lad"><div class="lad-top"><div class="db-sub" style="margin:0">Your martingale table' + (L.trades != null ? ' · ' + L.trades + ' trade' + (L.trades === 1 ? '' : 's') + ' since ' + short((L.since || '2026-12-04') + 'T12:00') : '') + '</div><div class="s">Next share buy: column ' + L.next + ' at ' +
