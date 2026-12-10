@@ -316,6 +316,27 @@
   @keyframes glow { 50% { box-shadow: 0 0 12px var(--c); filter: brightness(1.35); } }
   .setup.hit .meter i { background: var(--green); }
   .db-earn { margin-top: 12px; font-size: 13px; color: var(--muted); }
+  /* martingale ladder board (2026-12-09): 10 columns, each a 4-rung ladder 1x / 2.4x / 5x / 11x; the next column is outlined */
+  .lad { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .lad-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .lad-top .s { font-size: 13px; color: var(--muted); }
+  .lad-grid { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; }
+  .lad-col { border: 1px solid var(--line); border-radius: 12px; padding: 8px 4px 7px; text-align: center; background: var(--card2); min-width: 0; }
+  .lad-col.next { border-color: var(--violet); box-shadow: inset 0 0 0 1px var(--violet); }
+  .lad-col .n { font: 600 11px var(--mono); color: var(--muted); }
+  .lad-col.next .n { color: var(--violet); }
+  .lad-rungs { display: flex; flex-direction: column-reverse; gap: 3px; margin: 7px 6px 6px; }
+  .lad-rungs i { height: 5px; border-radius: 3px; background: var(--line); }
+  .lad-rungs i.on { background: var(--lc, var(--green)); }
+  .lad-col .m { font: 600 13px var(--mono); color: var(--lc, var(--text)); }
+  .lad-col .o { font: 500 10px/1.3 var(--mono); color: var(--muted); min-height: 13px; margin-top: 3px; overflow-wrap: anywhere; }
+  .lad-size { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px 28px; margin-top: 14px; }
+  .lad-size table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .lad-size td { padding: 5px 0; border-top: 1px solid var(--line); }
+  .lad-size td + td { text-align: right; font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+  .lad-size .k { color: var(--muted); }
+  .lad-note { font-size: 12px; color: var(--dim); margin-top: 8px; line-height: 1.5; }
+  @media (max-width: 640px) { .lad-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } .lad-size { grid-template-columns: 1fr; } }
   .legend2 { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
   .legend2 i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; background: var(--c); margin-right: 6px; vertical-align: 3px; }
   @media (max-width: 820px) { .db-cols { grid-template-columns: minmax(0, 1fr); } }
@@ -699,7 +720,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       '</div>';
     var three = '<div class="two">' + weatherCard(d.weather) + inboxCard(d.gmail) + '</div>' +
       '<div class="two"><div id="live-market">' + marketCard() + '</div>' + card('Exams countdown', rows(d.exams, 'No exams in the next 45 days.'), 'amber') + '</div>' +
-      '<div id="live-dipbuy">' + dipbuyCard() + '</div>';
+      '<div id="live-dipbuy">' + dipbuyCard() + '</div>' + earnCard();
     var two = '<div class="two">' + card('Today', timeline(d.schedule, true)) + card('Due soon', rows(d.due, 'Nothing due in the next two days.')) + '</div>';
     var week = '<div class="label sec-title">Rest of the week</div>' + weekView(d.week.slice(1)) + '<div style="height:26px"></div>';
     var t = '<div class="label sec-title">Sections</div><div class="tiles">' + d.sections.map(function (s) {
@@ -960,7 +981,66 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     return card('Dip-Buy', head + '<div class="db-cols"><div><div class="db-sub">Setups today</div>' +
       (setups.length ? setups.map(function (x) { return x.html; }).join('') : empty(db.day === today ? 'No A-tier setups today.' : 'The plan arrives at 7:45 CT.')) +
       '</div><div><div class="db-sub">Holding</div>' + rows(hold, 'No open dip-buy positions.') +
-      (earn.length ? '<div class="db-earn">Next earnings: ' + esc(earn.join(', ')) + '</div>' : '') + '</div></div>', 'violet');
+      (earn.length ? '<div class="db-earn">Next earnings: ' + esc(earn.join(', ')) + '</div>' : '') + '</div></div>' + ladderBoard(db.ladder), 'violet');
+  }
+  // ---------- Martingale ladder (2026-12-09): the alerts VM sends the board (alerts/ladder.json via martingale.board). Plan sizes below
+  // mirror dip_paper.BASE x LEGS, ADD_SIZE and CALL_PCT on the VM; keep them in step if the plan changes. ----------
+  var LAD_COLOR = ['var(--green)', 'var(--amber)', 'var(--orange)', 'var(--red)'];
+  var LAD_PLAN = [['A, 1.70σ shares', 0.075, 1.0], ['A, 2.05σ shares', 0.225, 1.0], ['A+, 1.70σ shares', 0.10, 1.0], ['A+, 2.05σ shares', 0.30, 1.0],
+                  ['Add (AQ3–5)', 0.225, 1.5]];
+  var LAD_CALLS = [['Call, AQ3', 0.03, 1.5], ['Call, AQ4', 0.02, 1.5], ['Call, AQ5', 0.03, 1.5], ['Call, A+', 0.20, 0.40]];   // A+ calls: 40% a day
+  function xm(m) { return (m % 1 ? m.toFixed(1) : m) + '×'; }
+  function ladderBoard(L) {
+    if (!L) return '';
+    if (L.error) return '<div class="lad"><div class="db-sub">Martingale ladder</div>' + empty('Could not read the ladder: ' + L.error) + '</div>';
+    var next = L.next - 1, cols = L.cols || [], after = cols[(next + 1) % cols.length] || cols[next];
+    var grid = cols.map(function (c, i) {
+      var lc = LAD_COLOR[c.step] || 'var(--text)';
+      var rungs = L.scale.map(function (_, r) { return '<i class="' + (r <= c.step ? 'on' : '') + '"></i>'; }).join('');
+      var open = (c.open || []).map(function (o) { return o.sym + (o.kind === 'call' ? ' c' : ''); }).join(' ');
+      return '<div class="lad-col' + (i === next ? ' next' : '') + '" style="--lc:' + lc + '" title="Column ' + c.col + ': next bet ' + xm(c.mult) + ' plan' +
+        (open ? '; open: ' + esc(open) : '') + '"><div class="n">' + (i === next ? 'NEXT ' : '') + c.col + '</div><div class="lad-rungs">' + rungs +
+        '</div><div class="m">' + xm(c.mult) + '</div><div class="o">' + esc(open) + '</div></div>';
+    }).join('');
+    var acct = liveAccount(), eq = acct ? acct.value : null, cur = cols[next] || { mult: 1 };
+    var line = function (label, w, m, cap) {
+      var want = w * m, shown = Math.min(want, cap);
+      return '<tr><td>' + esc(label) + ' <span class="k">' + pct(w) + ' plan</span></td><td>' + pct(shown) + (want > cap ? (cap < 1 ? ' (day limit)' : ' (cap)') : '') +
+        (eq ? ' · $' + Math.round(shown * eq).toLocaleString() : '') + '</td></tr>';
+    };
+    var shares = LAD_PLAN.map(function (p) { return line(p[0], p[1], cur.mult, p[2]); }).join('');
+    var calls = LAD_CALLS.map(function (p) { return line(p[0], p[1], after.mult, p[2]); }).join('');
+    var recent = (L.recent || []).map(function (t) {
+      return { title: 'Col ' + t.col + ' · ' + t.sym + ' ' + (t.kind === 'call' ? 'call' : 'shares') + ' at ' + xm(t.mult),
+               sub: 'Scored ' + short(t.exit + 'T12:00') + '; column is now ' + xm(t.after) + '.',
+               right: (t.ret >= 0 ? '+' : '') + (t.ret * 100).toFixed(1) + '%', tone: t.ret >= 0 ? 'ok' : 'bad' };
+    });
+    return '<div class="lad"><div class="lad-top"><div class="db-sub" style="margin:0">Martingale ladder</div><div class="s">Next share buy: column ' + L.next + ' at ' +
+      xm(cur.mult) + ' plan. Its call, if any: column ' + after.col + ' at ' + xm(after.mult) + '.</div></div>' +
+      '<div class="lad-grid">' + grid + '</div>' +
+      '<div class="lad-size"><div><div class="db-sub">Next bet sizes (% of account' + (eq ? ', $ at today\'s value' : '') + ')</div><table>' + shares + calls + '</table>' +
+      '<div class="lad-note">Each alert bet takes the next column; its size is the plan size × that column\'s step. A loss moves the column up a rung ' +
+      '(1× → 2.4× → 5× → 11×); a win puts it back to 1×; a loss at 11× also resets it. Results count from the next trading day. Extra size is trimmed ' +
+      'to fit 100% of the account for shares, 150% for adds and calls, so the alert\'s own number is the one to use. A+ calls stay within 40% a day.</div></div>' +
+      '<div><div class="db-sub">Recent results</div>' + rows(recent, 'No scored bets yet. The board started on Dec 9.') + '</div></div></div>';
+  }
+  // Earnings predictor: predictions pushed by EarningsPredictor/predict.py (drop a press release on "Predict Earnings.cmd")
+  function earnCard() {
+    var list = DATA.earnings;
+    if (!list || list.error || !list.length) return card('Earnings predictor', empty(list && list.error ? 'Could not load: ' + list.error :
+      'No predictions yet. Drop an earnings press release on "Predict Earnings.cmd" in the EarningsPredictor folder.'), 'teal');
+    return card('Earnings predictor', rows(list.map(function (x) {
+      var graded = x.actualGap != null, right = graded && ((x.actualGap > 0) === (x.dir === 'UP'));
+      x.epsRel = +x.epsRel || 0; x.revQoq = +x.revQoq || 0; x.p = +x.p || 0;
+      return {
+        title: x.ticker + ' ' + short(x.date + 'T12:00') + ': ' + x.dir + ', ' + Math.round(x.p * 100) + '% chance of an up gap',
+        sub: 'Tier ' + x.tier + ' (' + x.tierAcc + ' right in testing). Scorecard ' + x.score + ', ' + x.scoreBin + '. EPS ' + (x.epsRel >= 0 ? '+' : '') +
+          Math.round(x.epsRel * 100) + '% vs estimate, revenue ' + (x.revQoq >= 0 ? '+' : '') + x.revQoq.toFixed(1) + '% vs last quarter.' +
+          (graded ? ' Actual gap ' + (x.actualGap >= 0 ? '+' : '') + x.actualGap.toFixed(1) + '%, ' + (right ? 'right.' : 'wrong.') : ''),
+        right: 'Tier ' + x.tier + ', ' + x.action,
+        tone: graded ? (right ? 'ok' : 'bad') : x.tier === 'A' ? 'ok' : x.tier === 'B' ? 'warn' : ''
+      };
+    })) + '<div class="db-earn">Research tool: predicts the next-morning gap only. Trading on a report before it is public is illegal.</div>', 'teal');
   }
   // the meters slide from their old width to the new one instead of jumping when the card is repainted
   function repaintKeepingMeters(el, html) {
