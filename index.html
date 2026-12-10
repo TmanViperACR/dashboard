@@ -986,7 +986,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   // ---------- Martingale ladder (2026-12-09): the alerts VM sends the board (alerts/ladder.json via martingale.board). Plan sizes below
   // mirror dip_paper.BASE x LEGS, ADD_SIZE and CALL_PCT on the VM; keep them in step if the plan changes. ----------
   var LAD_COLOR = ['var(--green)', 'var(--amber)', 'var(--orange)', 'var(--red)'];
-  var LAD_PLAN = [['A, 1.70σ shares', 0.075, 1.0], ['A, 2.05σ shares', 0.225, 1.0], ['A+, 1.70σ shares', 0.10, 1.0], ['A+, 2.05σ shares', 0.30, 1.0],
+  var LAD_PLAN = [['A, 1.70σ shares', 0.075, 2.0], ['A, 2.05σ shares', 0.225, 2.0], ['A+, 1.70σ shares', 0.10, 2.0], ['A+, 2.05σ shares', 0.30, 2.0],   // shares may use margin to 200% (2026-12-10)
                   ['Add (AQ3–5)', 0.225, 1.5]];
   var LAD_CALLS = [['Call, AQ3', 0.03, 1.5], ['Call, AQ4', 0.02, 1.5], ['Call, AQ5', 0.03, 1.5], ['Call, A+', 0.20, 0.40]];   // A+ calls: 40% a day
   function xm(m) { return (m % 1 ? m.toFixed(1) : m) + '×'; }
@@ -1005,7 +1005,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var acct = liveAccount(), eq = acct ? acct.value : null, cur = cols[next] || { mult: 1 };
     var line = function (label, w, m, cap) {
       var want = w * m, shown = Math.min(want, cap);
-      return '<tr><td>' + esc(label) + ' <span class="k">' + pct(w) + ' plan</span></td><td>' + pct(shown) + (want > cap ? (cap < 1 ? ' (day limit)' : ' (cap)') : '') +
+      return '<tr><td>' + esc(label) + ' <span class="k">' + pct(w) + ' plan</span></td><td>' + pct(shown) + (want > cap ? (cap < 1 ? ' (day limit)' : cap > 1.9 ? ' (margin cap)' : ' (cap)') : '') +
         (eq ? ' · $' + Math.round(shown * eq).toLocaleString() : '') + '</td></tr>';
     };
     var shares = LAD_PLAN.map(function (p) { return line(p[0], p[1], cur.mult, p[2]); }).join('');
@@ -1021,7 +1021,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
       '<div class="lad-size"><div><div class="db-sub">Next bet sizes (% of account' + (eq ? ', $ at today\'s value' : '') + ')</div><table>' + shares + calls + '</table>' +
       '<div class="lad-note">Each alert bet takes the next column; its size is the plan size × that column\'s step. A loss moves the column up a rung ' +
       '(1× → 2.4× → 5× → 11×); a win puts it back to 1×; a loss at 11× also resets it. Results count from the next trading day. Extra size is trimmed ' +
-      'to fit 100% of the account for shares, 150% for adds and calls, so the alert\'s own number is the one to use. A+ calls stay within 40% a day.</div></div>' +
+      'to fit 200% of the account for shares (margin), 150% for adds and calls, so the alert\'s own number is the one to use. A+ calls stay within 40% a day.</div></div>' +
       '<div><div class="db-sub">Recent results</div>' + rows(recent, 'No scored bets yet. The board started on Dec 9.') + '</div></div></div>';
   }
   // Earnings predictor: predictions pushed by EarningsPredictor/predict.py (drop a press release on "Predict Earnings.cmd")
