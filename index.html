@@ -992,7 +992,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   function xm(m) { return (m % 1 ? m.toFixed(1) : m) + '×'; }
   function ladderBoard(L) {
     if (!L) return '';
-    if (L.error) return '<div class="lad"><div class="db-sub">Martingale ladder</div>' + empty('Could not read the ladder: ' + L.error) + '</div>';
+    if (L.error) return '<div class="lad"><div class="db-sub">Your martingale table</div>' + empty('Could not read the table: ' + L.error) + '</div>';
     var next = L.next - 1, cols = L.cols || [], after = cols[(next + 1) % cols.length] || cols[next];
     var grid = cols.map(function (c, i) {
       var lc = LAD_COLOR[c.step] || 'var(--text)';
@@ -1012,17 +1012,18 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     var calls = LAD_CALLS.map(function (p) { return line(p[0], p[1], after.mult, p[2]); }).join('');
     var recent = (L.recent || []).map(function (t) {
       return { title: 'Col ' + t.col + ' · ' + t.sym + ' ' + (t.kind === 'call' ? 'call' : 'shares') + ' at ' + xm(t.mult),
-               sub: 'Scored ' + short(t.exit + 'T12:00') + '; column is now ' + xm(t.after) + '.',
+               sub: 'Closed ' + short(t.exit + 'T12:00') + ' (' + (t.ret >= 0 ? 'win' : 'loss') + '); column ' + t.col + ' is now ' + xm(t.after) + '.',
                right: (t.ret >= 0 ? '+' : '') + (t.ret * 100).toFixed(1) + '%', tone: t.ret >= 0 ? 'ok' : 'bad' };
     });
-    return '<div class="lad"><div class="lad-top"><div class="db-sub" style="margin:0">Martingale ladder</div><div class="s">Next share buy: column ' + L.next + ' at ' +
+    return '<div class="lad"><div class="lad-top"><div class="db-sub" style="margin:0">Your martingale table' + (L.trades != null ? ' · ' + L.trades + ' trade' + (L.trades === 1 ? '' : 's') + ' since ' + short((L.since || '2026-12-04') + 'T12:00') : '') + '</div><div class="s">Next share buy: column ' + L.next + ' at ' +
       xm(cur.mult) + ' plan. Its call, if any: column ' + after.col + ' at ' + xm(after.mult) + '.</div></div>' +
       '<div class="lad-grid">' + grid + '</div>' +
       '<div class="lad-size"><div><div class="db-sub">Next bet sizes (% of account' + (eq ? ', $ at today\'s value' : '') + ')</div><table>' + shares + calls + '</table>' +
-      '<div class="lad-note">Each alert bet takes the next column; its size is the plan size × that column\'s step. A loss moves the column up a rung ' +
-      '(1× → 2.4× → 5× → 11×); a win puts it back to 1×; a loss at 11× also resets it. Results count from the next trading day. Extra size is trimmed ' +
+      '<div class="lad-note">This is your own table: every Dip Buy trade you make in Robinhood (shares, or a call) takes the next column, in the order you open them; ' +
+      'a trade counts when you open it within 5 days of a V4 touch alert on that stock. Its size is the plan size × that column\'s step. When you close it, a loss moves the column up a rung ' +
+      '(1× → 2.4× → 5× → 11×); a win puts it back to 1×; a loss at 11× also resets it. The table updates from your Robinhood emails every 30 minutes. Extra size is trimmed ' +
       'to fit 200% of the account for shares (margin), 150% for adds and calls, so the alert\'s own number is the one to use. A+ calls stay within 40% a day.</div></div>' +
-      '<div><div class="db-sub">Recent results</div>' + rows(recent, 'No scored bets yet. The board started on Dec 9.') + '</div></div></div>';
+      '<div><div class="db-sub">Recent results</div>' + rows(recent, 'No closed Dip Buy trades yet.') + '</div></div></div>';
   }
   // Earnings predictor: predictions pushed by EarningsPredictor/predict.py (drop a press release on "Predict Earnings.cmd")
   function earnCard() {
