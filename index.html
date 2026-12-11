@@ -953,7 +953,8 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   }
   function dipbuyCard() {
     var db = DATA.dipbuy;
-    if (!db || db.error) return card('Dip-Buy', empty(db && db.error ? 'Could not load: ' + db.error : 'Waiting for the alert server to send its first update.'), 'violet');
+    if (!db) return ''; // no update from the alert server yet: nothing to show
+    if (db.error) return card('Dip-Buy', empty('Could not load: ' + db.error), 'violet');
     var open = marketOpen(), h = db.health || {}, stale = open && (!h.watch || Date.now() - h.watch > 120000);
     var today = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
     var head = '<div class="db-head' + (stale ? ' stale' : '') + '"><span class="live-dot ' + (stale ? 'stale' : open ? 'on' : '') + '"></span>' + esc(
@@ -981,7 +982,15 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
         var days = Math.round((new Date(x[1] + 'T12:00') - new Date(today + 'T12:00')) / 86400000);
         return x[0] + ' ' + short(x[1] + 'T12:00') + ' (' + (days === 0 ? 'today' : 'in ' + days + ' day' + (days === 1 ? '' : 's')) + ')';
       });
-    return card('Dip-Buy', head + '<div class="db-cols"><div><div class="db-sub">Setups today</div>' +
+    var sl = db.sleeve, slHtml = '';   // idle-cash SPY sleeve (2026-12-10): VM sleeve.py -> alerts/sleeve.json -> push
+    if (sl && sl.state) {
+      var why = sl.state === 'SPY' ? 'above its 200-day ($' + cents.format(sl.sma200) + ') and 50-day ($' + cents.format(sl.sma50) + ') averages, ' + pct(-sl.from_high) + ' below its 3-month high'
+        : [sl.checks.above_200d ? null : 'below its 200-day average ($' + cents.format(sl.sma200) + ')', sl.checks.above_50d ? null : 'below its 50-day average ($' + cents.format(sl.sma50) + ')',
+           sl.checks.within_5pct_of_high ? null : pct(-sl.from_high) + ' below its 3-month high ($' + cents.format(sl.high63) + ')'].filter(Boolean).join('; ');
+      slHtml = '<div class="db-earn"><b>Idle cash: ' + (sl.state === 'SPY' ? 'in SPY' : 'cash') + '</b> since ' + esc(short(sl.since + 'T12:00')) + '. SPY $' + cents.format(sl.close) +
+        (sl.provisional ? ' (near the close)' : ' (close ' + esc(short(sl.asof + 'T12:00')) + ')') + ' is ' + esc(why) + '.</div>';
+    }
+    return card('Dip-Buy', head + slHtml + '<div class="db-cols"><div><div class="db-sub">Setups today</div>' +
       (setups.length ? setups.map(function (x) { return x.html; }).join('') : empty(db.day === today ? 'No A-tier setups today.' : 'The plan arrives at 7:45 CT.')) +
       '</div><div><div class="db-sub">Holding</div>' + rows(hold, 'No open dip-buy positions.') +
       (earn.length ? '<div class="db-earn">Next earnings: ' + esc(earn.join(', ')) + '</div>' : '') + '</div></div>' + ladderBoard(db.ladder), 'violet');
@@ -1035,8 +1044,8 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   // Earnings predictor: predictions pushed by EarningsPredictor/predict.py (drop a press release on "Predict Earnings.cmd")
   function earnCard() {
     var list = DATA.earnings;
-    if (!list || list.error || !list.length) return card('Earnings predictor', empty(list && list.error ? 'Could not load: ' + list.error :
-      'No predictions yet. Drop an earnings press release on "Predict Earnings.cmd" in the EarningsPredictor folder.'), 'teal');
+    if (list && list.error) return card('Earnings predictor', empty('Could not load: ' + list.error), 'teal');
+    if (!list || !list.length) return ''; // nothing predicted yet: keep Home calm (drop a release on "Predict Earnings.cmd" to fill it)
     return card('Earnings predictor', rows(list.map(function (x) {
       var graded = x.actualGap != null, right = graded && ((x.actualGap > 0) === (x.dir === 'UP'));
       x.epsRel = +x.epsRel || 0; x.revQoq = +x.revQoq || 0; x.p = +x.p || 0;
@@ -1445,6 +1454,13 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   .os-nav { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 16px; }
   .os-nav a { padding: 7px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font: 600 13px/1 inherit; color: var(--muted); }
   .os-nav a.on { color: var(--text); border-color: color-mix(in srgb, var(--blue) 55%, var(--line)); }
+  .os-more { position: relative; }
+  .os-more summary { list-style: none; cursor: pointer; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); font: 600 13px/1 inherit; color: var(--muted); }
+  .os-more summary::-webkit-details-marker { display: none; }
+  .os-more summary::after { content: ' ▾'; }
+  .os-more-menu { position: absolute; z-index: 40; top: calc(100% + 6px); left: 0; display: grid; gap: 4px; min-width: 190px; padding: 6px; border-radius: 12px; border: 1px solid var(--line); background: rgba(20, 27, 39, .96); box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+  .os-more-menu a { border: 0; background: none; }
+  .os-more-menu a:hover { color: var(--text); background: var(--card2); }
   .os-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; margin-bottom: 14px; }
   .os-tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
   .os-tbl th { text-align: left; font: 600 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 6px 8px; border-bottom: 1px solid var(--line); cursor: pointer; white-space: nowrap; }
@@ -1478,6 +1494,7 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
   // Pages are #/os/<module>/<sub>/<args...>. Data loads lazily through OS.call(name, args) -> Promise.
   var OS = window.OS = {
     modules: [], state: {}, commands: [],
+    MAIN_TABS: ['overview', 'agents', 'tutor', 'career', 'research'],
     register: function (m) { OS.modules = OS.modules.filter(function (x) { return x.id !== m.id; }).concat([m]); },
     // server call: inside Apps Script use google.script.run; the standalone page POSTs to the web app
     call: function (name, args) {
@@ -1500,9 +1517,13 @@ ball: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18M3 12h18M5.6 5.6c3.5 3.5 
     rerender: function () { if (/^#\/os(\/|$)/.test(location.hash)) OS.paint(); },
     page: function (parts) {
       var m = OS.modules.filter(function (x) { return x.id === parts[0]; })[0] || OS.modules.filter(function (x) { return x.id === 'overview'; })[0];
-      var nav = '<div class="os-nav">' + OS.modules.slice().sort(function (a, b) { return (a.order == null ? 50 : a.order) - (b.order == null ? 50 : b.order); }).map(function (x) {
-        return '<a href="#/os/' + x.id + '" class="' + (m && x.id === m.id ? 'on' : '') + '">' + esc(x.name) + '</a>';
-      }).join('') + '</div>';
+      // a few everyday tabs up front (plus the open page); everything else sits in the More menu
+      var link = function (x) { return '<a href="#/os/' + x.id + '" class="' + (m && x.id === m.id ? 'on' : '') + '">' + esc(x.name) + '</a>'; };
+      var all = OS.modules.slice().sort(function (a, b) { return (a.order == null ? 50 : a.order) - (b.order == null ? 50 : b.order); });
+      var main = all.filter(function (x) { return OS.MAIN_TABS.indexOf(x.id) >= 0 || (m && x.id === m.id); });
+      var more = all.filter(function (x) { return main.indexOf(x) < 0; });
+      var nav = '<div class="os-nav">' + main.map(link).join('') +
+        (more.length ? '<details class="os-more"><summary>More</summary><div class="os-more-menu">' + more.map(link).join('') + '</div></details>' : '') + '</div>';
       var body;
       try { body = m ? m.render(parts[1] || '', parts.slice(2)) : OS.ui.empty('No modules loaded.'); }
       catch (e) { body = '<div class="os-err">This page failed to draw: ' + esc(e.message) + '</div>'; }
@@ -9044,9 +9065,18 @@ var TS = (function () {
         return '<a class="ov-chip ' + (x.tone === 'bad' || x.tone === 'warn' ? x.tone : '') + '" href="' + esc(x.href) + '"><i aria-hidden="true"></i><span>' + esc(x.text) + '</span></a>';
       }).join('') + '<a class="ov-chip more" href="#/os/overview"><span>Personal OS →</span></a></nav>' : '';
       var T = d.today, dup = T && T.insight && (d.items || []).some(function (x) { return x.id === 'ins:' + T.insight.key; });
-      if (dup) { T = JSON.parse(JSON.stringify(T)); T.insight = null; } // already a chip below
+      if (T) { T = JSON.parse(JSON.stringify(T)); delete T.events; delete T.freeMinutes; } // Home already shows Next up and Today's timeline
+      if (dup) T.insight = null; // already a chip below
       return OVV.today(T, Date.now()) + chips;
     };
+    // health widgets (integrations, automation runs) only list what failed; a healthy one counts as quiet
+    OVV.trim = function (w) {
+      if ((w.id !== 'integrations' && w.id !== 'automation') || !w.items) return w;
+      var bad = w.items.filter(function (x) { return x.error || /fail|error|down/i.test(x.sub || ''); });
+      return Object.assign({}, w, { items: bad, total: bad.length });
+    };
+    // quiet = nothing to show: not installed, or no items, no error and no countdown. Quiet widgets fold into one "All clear" line.
+    OVV.quiet = function (w) { return !w.installed || (!w.error && !('final' in w) && !(w.items || []).length); };
     // STA301 final widget: the countdown is worked out here from the event start (the server answer may be minutes old)
     OVV.final = function (F, now) {
       if (!F) return OS.ui.empty('No STA301 course found.');
@@ -9071,7 +9101,7 @@ var TS = (function () {
       var clock = function (ms) { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
       var ev = (T.events || []).filter(function (e) { return e.end > now; });
       var cols = [];
-      cols.push('<div class="ov-t-col"><h3 class="label">Next up</h3>' + (ev.length ? '<ul class="ov-t-ev">' + ev.map(function (e, i) {
+      if (T.events) cols.push('<div class="ov-t-col"><h3 class="label">Next up</h3>' + (ev.length ? '<ul class="ov-t-ev">' + ev.map(function (e, i) {
         var live = e.start <= now, day = e.today === false && (i === 0 || ev[i - 1].today !== false) ? '<li class="ov-t-day">Tomorrow</li>' : '';
         return day + '<li><span class="ov-t-time">' + (e.allDay ? 'all day' : live ? 'now' : esc(clock(e.start))) + '</span><span class="ov-t-title">' + esc(e.title) + '</span>' +
           (live && !e.allDay ? '<span class="dim"> until ' + esc(clock(e.end)) + '</span>' : '') + '</li>';
@@ -9092,11 +9122,14 @@ var TS = (function () {
     };
     OS.register({ id: 'overview', name: 'Overview', order: 0, render: function () {
       var lay = OS.load('overview.layout'), data = OS.load('overview.data');
-      var top = '<div class="os-row" style="justify-content:space-between;margin-bottom:12px"><span class="dim">Every number here is read from stored records. Press Ctrl+K (⌘K) anywhere to search or run a command.</span>' +
+      var top = '<div class="os-row" style="justify-content:space-between;margin-bottom:12px"><span class="dim">Ctrl+K (⌘K) to search or run a command</span>' +
         '<span class="os-row"><button class="os-btn" onclick="OVV.refresh()">Refresh</button><button class="os-btn" onclick="OVV.edit(' + (OS.state.ovEditing ? 'false' : 'true') + ')">' + (OS.state.ovEditing ? 'Close editor' : 'Customize') + '</button></span></div>';
       var ed = OS.state.ovEditing && lay.data ? editor(lay.data) : '';
       return '<div class="cl-scope">' + top + ed + OS.ui.view(data, function (d) {
-        return d.widgets.length ? '<div class="os-grid">' + d.widgets.map(widget).join('') + '</div>' : OS.ui.empty('Every widget is hidden. Press Customize to show some.');
+        if (!d.widgets.length) return OS.ui.empty('Every widget is hidden. Press Customize to show some.');
+        var ws = d.widgets.map(OVV.trim), shown = ws.filter(function (w) { return !OVV.quiet(w); }), calm = ws.filter(OVV.quiet);
+        return (shown.length ? '<div class="os-grid">' + shown.map(widget).join('') + '</div>' : OS.ui.empty('Nothing needs you right now.')) +
+          (calm.length ? '<p class="dim" style="font-size:13px">All clear: ' + calm.map(function (w) { return '<a href="' + esc(w.href) + '">' + esc(w.title) + '</a>'; }).join(' · ') + '</p>' : '');
       }) + '</div>';
     } });
     OS.command({ id: 'overview.customize', title: 'Customize the OS overview widgets', group: 'Actions', keywords: 'dashboard widgets layout reorder hide', level: 'internal',
